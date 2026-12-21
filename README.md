@@ -6,7 +6,7 @@ DesktopZones 通过保留 Windows 原生桌面图标，在桌面上绘制分区�
 
 ## 项目状态
 
-当前处于 **P0 技术验证阶段**。桌面图标只读扫描、快照存储、安全移动计划、只读预演，以及桌面浮层 P0 基础层已经实现；真实桌面位置写入、真实 Explorer 重启恢复和 Shell/WPF 坐标精确对应仍待受控验证，区域模型与桌面分区 UI 尚未开始。
+当前处于 **P0 技术验证阶段**。桌面图标只读扫描、快照存储、安全移动计划、只读预演、桌面浮层 P0 基础层，以及区域模型、图标归属对账和确定性网格布局引擎已经实现；真实桌面位置写入、真实 Explorer 重启恢复和 Shell/WPF 坐标精确对应仍待受控验证，本地配置存储与桌面分区 UI 尚未开始。
 
 - [x] 产品与技术设计方案
 - [x] 项目仓库初始化
@@ -15,9 +15,10 @@ DesktopZones 通过保留 Windows 原生桌面图标，在桌面上绘制分区�
 - [x] 图标移动计划、位置校验与恢复预演
 - [x] 带版本号的 JSON 快照存储
 - [x] 桌面浮层 P0 基础层：多显示器、Per-Monitor DPI、壁纸 WorkerW 挂载、鼠标穿透与编辑模式
+- [x] 区域模型、图标归属对账与确定性网格布局引擎
+- [ ] 区域配置 JSON 存储与 Schema 迁移
 - [ ] Shell 位置写入的真实桌面验证
 - [ ] 真实 Explorer 重启与 Shell/WPF 坐标精确对应验证
-- [ ] 区域模型与布局引擎
 - [ ] MVP 实现
 
 完整方案见：[docs/设计方案.md](docs/设计方案.md)
@@ -43,7 +44,7 @@ DesktopZones 通过保留 Windows 原生桌面图标，在桌面上绘制分区�
 | 模块 | 职责 |
 |---|---|
 | `DesktopZones.App` | WPF 界面、托盘、快捷键、单实例 |
-| `DesktopZones.Core` | 图标身份、移动计划、位置校验、几何模型 |
+| `DesktopZones.Core` | 图标身份、移动计划、位置校验、几何模型、区域归属与网格布局 |
 | `DesktopZones.Shell` | 桌面视图扫描、安全位置写入与回滚 |
 | `DesktopZones.Desktop` | 桌面浮层、鼠标穿透、DPI 与显示器坐标 |
 | `DesktopZones.Infrastructure` | JSON 快照存储、配置、日志与后续启动项能力 |
@@ -126,6 +127,21 @@ dotnet run --project tools/DesktopZones.DesktopProbe/DesktopZones.DesktopProbe.c
 
 > 当前尚未执行真实 Explorer 重启验证，也未在真实桌面上执行 `ShellProbe --allow-write` 写入验证。
 
+## 区域与布局核心
+
+`DesktopZones.Core` 已实现不访问 Shell、也不移动真实文件的纯数据层：
+
+- 区域以显示器为基准保存归一化位置，支持负坐标显示器、锁定和折叠预留
+- 每个图标最多归属一个区域；支持调整区域、分配与移除图标、维护手动顺序
+- 桌面快照对账：保留仍存在图标、移除已消失图标、新图标保持未分组、标记重复身份
+- 网格布局：按行或按列排列，支持手动、名称、类型排序
+- 使用当前 `DesktopSnapshot.Spacing` 对齐图标网格，并扣除标题栏、边框和内边距
+- 容量不足时返回结构化溢出记录，不静默隐藏图标
+- 对区域越界、工作区裁剪、内容区不足、图标缺失和身份歧义返回明确诊断
+- 布局结果可转换为 `DesktopIconMoveRequest`，但仍不会直接执行写入
+
+当前排序暂不包含修改时间，因为只读图标模型尚未采集该字段；待模型扩展后再加入。
+
 ## 快速开始
 
 ```powershell
@@ -133,4 +149,4 @@ dotnet build DesktopZones.sln
 dotnet test DesktopZones.sln --no-build
 ```
 
-下一步将先实现区域模型与网格布局引擎，再把区域配置接入 JSON 存储和管理界面；真实位置写入、Shell/WPF 坐标精确对应和真实 Explorer 重启验证将在用户确认后分步完成。
+下一步将把区域配置与布局快照接入带版本号的本地 JSON 存储，再实现管理窗口、托盘、单实例和布局编辑模式；真实位置写入、Shell/WPF 坐标精确对应和真实 Explorer 重启验证将在用户确认后分步完成。
