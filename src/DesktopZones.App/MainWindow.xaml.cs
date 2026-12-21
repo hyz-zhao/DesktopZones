@@ -1,23 +1,650 @@
-﻿using System.Text;
+using System.ComponentModel;
+using System.Globalization;
+using System.IO;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Documents;
-using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Navigation;
-using System.Windows.Shapes;
+using DesktopZones.Core.Desktop;
+using DesktopZones.Core.Geometry;
+using DesktopZones.Core.Zones;
+using DesktopZones.Desktop;
+using DesktopZones.Infrastructure.Configuration;
+using DesktopZones.Shell;
 
 namespace DesktopZones.App;
 
-/// <summary>
-/// Interaction logic for MainWindow.xaml
-/// </summary>
 public partial class MainWindow : Window
 {
-    public MainWindow()
+    private static readonly uint[] Palette = [0xFF69A9F5, 0xFF64D8B0, 0xFFB09AF1, 0xFFF0B775];
+    private readonly bool _demo;
+    private readonly bool _smoke;
+    private readonly string _configPath;
+    private readonly ZoneConfigurationStore _store = new();
+    private readonly Stack<DesktopZone[]> _undo = new();
+    private DesktopZoneWorkspace _workspace = new();
+    private IReadOnlyList<DesktopMonitorInfo> _monitors = [];
+    private DesktopSnapshot _snapshot = new(0, 0, 1, new PixelSize(96, 100), null, null, null, [], []);
+    private DesktopZoneLayoutPlan? _plan;
+    private DesktopLayerService? _layer;
+    private bool _ready;
+    private bool _refreshing;
+    private bool _dirty;
+    private bool _loadFailed;
+    private bool _closed;
+
+    public MainWindow(bool demo = false, bool smoke = false)
     {
+        _demo = demo;
+        _smoke = smoke;
+        _configPath = smoke
+            ? Path.Combine(AppContext.BaseDirectory, "smoke-output", "zones.json")
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "DesktopZones", demo ? "demo-zones.json" : "zones.json");
         InitializeComponent();
     }
+
+    private DesktopZone? SelectedZone => (ZoneList.SelectedItem as ZoneRow)?.Zone;
+    private DesktopMonitorInfo? SelectedMonitor => PreviewMonitor.SelectedItem as DesktopMonitorInfo;
+
+    private async void Window_Loaded(object sender, RoutedEventArgs e)
+    {
+        IsEnabled = false;
+        try
+        {
+            _monitors = new DesktopMonitorEnumerator().Enumerate();
+            if (_monitors.Count == 0)
+            {
+                throw new InvalidOperationException("没有可用的显示器。");
+            }
+
+            PreviewMonitor.ItemsSource = _monitors;
+            ZoneMonitor.ItemsSource = _monitors;
+            PreviewMonitor.SelectedItem = _monitors.FirstOrDefault(monitor => monitor.IsPrimary) ?? _monitors[0];
+            if (File.Exists(_configPath) && !_smoke)
+            {
+                try
+                {
+                    _workspace = _store.Load(_configPath);
+                }
+                catch (Exception exception) when (IsExpected(exception))
+                {
+                    _loadFailed = true;
+                    MessageBox.Show(this, $"{exception.Message}\n\n为保护原配置，本次会话禁止保存。\n请备份或修复配置后重启。\n{_configPath}", "配置加载失败");
+                }
+            }
+            else
+            {
+                CreateInitialZones();
+                _dirty = true;
+            }
+
+            _snapshot = _demo ? CreateDemoSnapshot() : await ReadSnapshotAsync();
+            if (_closed)
+            {
+                return;
+            }
+
+            if (_demo && (!File.Exists(_configPath) || _smoke))
+            {
+                for (var index = 0; index < _snapshot.Icons.Count; index++)
+                {
+                    _workspace.AssignIcon(_workspace.Zones[index % _workspace.Zones.Count].Id,
+                        DesktopIconIdentityResolver.Resolve(_snapshot.Icons[index]));
+                }
+            }
+
+            SetStatus(_demo
+                ? "演示数据模式：图标为模拟样本，配置与真实桌面模式隔离。"
+                : "已只读扫描桌面。选择图标并分配到区域；实际桌面图标位置不会改变。");
+        }
+        catch (Exception exception) when (IsExpected(exception))
+        {
+            SetStatus($"读取桌面失败：{exception.Message}。可点击重新扫描；也可以用 --demo 启动演示。", true);
+        }
+        finally
+        {
+            _ready = true;
+            IsEnabled = true;
+            RefreshAll();
+        }
+
+        if (_smoke)
+        {
+            await RunSmokeTestAsync();
+        }
+    }
+
+    private void CreateInitialZones()
+    {
+        var monitor = SelectedMonitor!;
+        _workspace.CreateZone("work", "工作与学习", monitor.DeviceName, new NormalizedRect(0.04, 0.06, 0.44, 0.78),
+            new DesktopZoneStyle(accentColorArgb: Palette[0]));
+        _workspace.CreateZone("daily", "常用与灵感", monitor.DeviceName, new NormalizedRect(0.52, 0.06, 0.44, 0.78),
+            new DesktopZoneStyle(accentColorArgb: Palette[1]));
+    }
+
+    private static Task<DesktopSnapshot> ReadSnapshotAsync()
+    {
+        // Shell COM 对象在专用 STA 线程创建、使用和释放，不跨线程传递。
+        var completion = new TaskCompletionSource<DesktopSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                completion.SetResult(new ShellDesktopSnapshotReader().Read());
+            }
+            catch (Exception exception)
+            {
+                completion.SetException(exception);
+            }
+        }) { IsBackground = true, Name = "DesktopZones read-only Shell scan" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return completion.Task;
+    }
+
+    private async void Scan_Click(object sender, RoutedEventArgs e)
+    {
+        IsEnabled = false;
+        SetStatus("正在只读扫描桌面图标…");
+        try
+        {
+            var monitors = new DesktopMonitorEnumerator().Enumerate();
+            var snapshot = _demo ? CreateDemoSnapshot() : await ReadSnapshotAsync();
+            if (_closed)
+            {
+                return;
+            }
+
+            var selectedMonitorId = SelectedMonitor?.DeviceName;
+            _monitors = monitors;
+            _snapshot = snapshot;
+            _refreshing = true;
+            PreviewMonitor.ItemsSource = monitors;
+            ZoneMonitor.ItemsSource = monitors;
+            PreviewMonitor.SelectedItem = monitors.FirstOrDefault(monitor => monitor.DeviceName == selectedMonitorId)
+                ?? monitors.FirstOrDefault(monitor => monitor.IsPrimary) ?? monitors.FirstOrDefault();
+            _refreshing = false;
+            // 不因暂时扫描缺失就删除持久化归属；缺失图标由布局诊断提示。
+            RefreshAll(SelectedZone?.Id);
+            SetStatus($"已读取 {_snapshot.Icons.Count} 个{(_demo ? "演示" : "桌面")}图标。保留所有已有归属，不自动移动图标。");
+        }
+        catch (Exception exception) when (IsExpected(exception))
+        {
+            SetStatus($"扫描失败，保留上次结果：{exception.Message}", true);
+        }
+        finally
+        {
+            IsEnabled = true;
+        }
+    }
+
+    private void RefreshAll(string? selectedId = null)
+    {
+        if (!_ready)
+        {
+            return;
+        }
+
+        selectedId ??= SelectedZone?.Id;
+        _refreshing = true;
+        var rows = _workspace.Zones.Select(zone => new ZoneRow(zone,
+            zone.Title + (zone.IsLocked ? "  · 锁定" : ""),
+            $"{zone.IconIdentities.Count} 个图标 · {zone.MonitorId}")).ToArray();
+        ZoneList.ItemsSource = rows;
+        ZoneList.SelectedItem = rows.FirstOrDefault(row => row.Zone.Id == selectedId) ?? rows.FirstOrDefault();
+        _refreshing = false;
+        LoadEditor();
+        RefreshIconRows();
+        RefreshPlan();
+        UpdateTitle();
+        if (_layer is not null)
+        {
+            try
+            {
+                _layer.UpdateZones(CreateVisuals());
+            }
+            catch (Exception exception) when (IsExpected(exception))
+            {
+                SetStatus($"背景更新失败：{exception.Message}", true);
+            }
+        }
+    }
+
+    private void RefreshPlan()
+    {
+        try
+        {
+            _plan = DesktopZoneLayoutEngine.CreatePlan(_snapshot,
+                _monitors.Select(monitor => new DesktopZoneMonitor(monitor.DeviceName, monitor.Bounds, monitor.WorkArea, monitor.IsPrimary)).ToArray(),
+                _workspace);
+            var text = new List<string>
+            {
+                $"预览 {_plan.Placements.Count} 个图标 · 溢出 {_plan.Overflow.Count} 个 · 真实桌面未修改。"
+            };
+            text.AddRange(_plan.Zones.Select(zone =>
+                $"{_workspace.GetZone(zone.ZoneId).Title}：{zone.Columns} 列 × {zone.Rows} 行，容量 {zone.Capacity}，已放置 {zone.PlacedCount}，溢出 {zone.OverflowCount}"));
+            text.AddRange(_plan.Diagnostics.Select(diagnostic => diagnostic.Message));
+            text.AddRange(_snapshot.Warnings.Select(warning => "扫描警告：" + warning));
+            // 原生图标仍在原处，避免让重叠区域在预览里看起来像可直接应用的安全布局。
+            var visible = _plan.Zones.Where(zone => zone.ZoneBounds is not null).ToArray();
+            for (var left = 0; left < visible.Length; left++)
+            {
+                for (var right = left + 1; right < visible.Length; right++)
+                {
+                    if (visible[left].ZoneBounds!.Value.IntersectsWith(visible[right].ZoneBounds!.Value))
+                    {
+                        text.Add($"区域重叠：{_workspace.GetZone(visible[left].ZoneId).Title} / {_workspace.GetZone(visible[right].ZoneId).Title}，请调整位置。");
+                    }
+                }
+            }
+
+            DiagnosticsText.Text = string.Join(Environment.NewLine, text);
+        }
+        catch (Exception exception) when (IsExpected(exception))
+        {
+            _plan = null;
+            DiagnosticsText.Text = "无法计算布局：" + exception.Message;
+        }
+
+        DrawPreview();
+    }
+
+    private void RefreshIconRows()
+    {
+        if (!_ready)
+        {
+            return;
+        }
+
+        var counts = _snapshot.Icons.GroupBy(DesktopIconIdentityResolver.Resolve)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+        var search = SearchBox.Text.Trim();
+        var rows = _snapshot.Icons.Select(icon =>
+        {
+            var identity = DesktopIconIdentityResolver.Resolve(icon);
+            var ownerId = _workspace.FindZoneIdForIcon(identity);
+            return new IconRow(identity, icon.DisplayName, KindLabel(icon.Kind),
+                counts[identity] > 1 ? "身份重复，跳过" : ownerId is null ? "未分组" : _workspace.GetZone(ownerId).Title,
+                ownerId, counts[identity] == 1);
+        }).Where(row => row.Name.Contains(search, StringComparison.OrdinalIgnoreCase)
+            && (OnlyUngrouped.IsChecked != true || row.ZoneId is null)).ToArray();
+        IconGrid.ItemsSource = rows;
+        SummaryText.Text = $"{(_demo ? "演示" : "只读")} · {_snapshot.Icons.Count} 个图标 · {_workspace.Zones.Count} 个区域";
+    }
+
+    private void LoadEditor()
+    {
+        var zone = SelectedZone;
+        EditorPanel.IsEnabled = zone is not null;
+        if (zone is null)
+        {
+            ZoneTitle.Text = "";
+            return;
+        }
+
+        ZoneTitle.Text = zone.Title;
+        ZoneMonitor.SelectedItem = _monitors.FirstOrDefault(monitor => monitor.DeviceName == zone.MonitorId);
+        ZoneX.Text = Percent(zone.Bounds.X);
+        ZoneY.Text = Percent(zone.Bounds.Y);
+        ZoneWidth.Text = Percent(zone.Bounds.Width);
+        ZoneHeight.Text = Percent(zone.Bounds.Height);
+        DirectionBox.SelectedIndex = (int)zone.Layout.Direction;
+        SortBox.SelectedIndex = (int)zone.Layout.SortMode;
+        ColorBox.SelectedIndex = Array.IndexOf(Palette, zone.Style.AccentColorArgb);
+        LockBox.IsChecked = zone.IsLocked;
+    }
+
+    private void Apply_Click(object sender, RoutedEventArgs e) => Guard(() =>
+    {
+        var zone = RequireZone();
+        var monitor = ZoneMonitor.SelectedItem as DesktopMonitorInfo
+            ?? throw new InvalidOperationException("请选择一个可用的显示器。");
+        var bounds = new NormalizedRect(ReadPercent(ZoneX), ReadPercent(ZoneY), ReadPercent(ZoneWidth), ReadPercent(ZoneHeight));
+        if (bounds.X < 0 || bounds.Y < 0 || bounds.Width < 0.03 || bounds.Height < 0.03
+            || bounds.X + bounds.Width > 1.000001 || bounds.Y + bounds.Height > 1.000001)
+        {
+            throw new ArgumentException("区域需位于显示器内：位置不小于 0%，宽高不小于 3%，位置加尺寸不超过 100%。");
+        }
+
+        if (zone.IsLocked && (!NearlyEqual(bounds, zone.Bounds) || monitor.DeviceName != zone.MonitorId))
+        {
+            throw new InvalidOperationException("区域已锁定。请先取消勾选锁定并更新设置，再修改位置或大小。");
+        }
+
+        var color = ColorBox.SelectedIndex >= 0 ? Palette[ColorBox.SelectedIndex] : zone.Style.AccentColorArgb;
+        var style = new DesktopZoneStyle(zone.Style.Theme, color, zone.Style.BackgroundOpacity,
+            zone.Style.BorderOpacity, zone.Style.CornerRadius, zone.Style.BorderThickness, zone.Style.TitleBarHeight);
+        var replacement = new DesktopZone(zone.Id, ZoneTitle.Text, monitor.DeviceName, bounds, style,
+            new DesktopZoneLayoutOptions((DesktopZoneLayoutDirection)DirectionBox.SelectedIndex,
+                (DesktopZoneSortMode)SortBox.SelectedIndex, zone.Layout.Padding), zone.IconIdentities, LockBox.IsChecked == true, zone.IsCollapsed);
+        Change(() => ReplaceZone(replacement), zone.Id);
+        SetStatus("设置已更新到预览。请保存配置；真实桌面图标未修改。");
+    });
+
+    private void NewZone_Click(object sender, RoutedEventArgs e) => Guard(() =>
+    {
+        var monitor = SelectedMonitor ?? throw new InvalidOperationException("没有可用的显示器。");
+        var id = Guid.NewGuid().ToString("N");
+        Change(() => _workspace.CreateZone(id, $"新区域 {_workspace.Zones.Count + 1}", monitor.DeviceName,
+            new NormalizedRect(0.15, 0.15, 0.35, 0.5),
+            new DesktopZoneStyle(accentColorArgb: Palette[_workspace.Zones.Count % Palette.Length])), id);
+        SetStatus("已新建区域。可在预览中拖动或在右侧输入位置和尺寸。");
+    });
+
+    private void Delete_Click(object sender, RoutedEventArgs e) => Guard(() =>
+    {
+        var zone = RequireZone();
+        if (zone.IsLocked)
+        {
+            throw new InvalidOperationException("请先解除区域锁定。");
+        }
+
+        if (MessageBox.Show(this, $"删除区域“{zone.Title}”？\n其中图标仅变为未分组，不会删除文件。", "删除区域",
+            MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+        {
+            Change(() => _workspace.DeleteZone(zone.Id));
+            SetStatus("区域已删除，其中图标已解除归属。可撤销。");
+        }
+    });
+
+    private void Assign_Click(object sender, RoutedEventArgs e) => Guard(() =>
+    {
+        var zone = RequireZone();
+        var rows = RequireSelectedIcons();
+        if (rows.Any(row => !row.IsUnique))
+        {
+            throw new InvalidOperationException("选择中有身份重复的图标，无法安全分配。请取消选择这些图标。");
+        }
+
+        Change(() =>
+        {
+            foreach (var row in rows)
+            {
+                _workspace.AssignIcon(zone.Id, row.Identity);
+            }
+        }, zone.Id);
+        SetStatus($"已将 {rows.Length} 个图标分配到“{zone.Title}”。仅更新预览，真实图标未移动。");
+    });
+
+    private void Unassign_Click(object sender, RoutedEventArgs e) => Guard(() =>
+    {
+        var rows = RequireSelectedIcons();
+        Change(() =>
+        {
+            foreach (var row in rows)
+            {
+                _workspace.UnassignIcon(row.Identity);
+            }
+        });
+        SetStatus($"已解除 {rows.Length} 个图标的区域归属。");
+    });
+
+    private void Up_Click(object sender, RoutedEventArgs e) => Guard(() => ReorderSelected(-1));
+    private void Down_Click(object sender, RoutedEventArgs e) => Guard(() => ReorderSelected(1));
+
+    private void ReorderSelected(int direction)
+    {
+        var zone = RequireZone();
+        var rows = RequireSelectedIcons();
+        if (rows.Length != 1 || rows[0].ZoneId != zone.Id || zone.Layout.SortMode != DesktopZoneSortMode.Manual)
+        {
+            throw new InvalidOperationException("请将排序设为手动，并只选择一个属于当前区域的图标。");
+        }
+
+        var order = zone.IconIdentities.ToList();
+        var index = order.IndexOf(rows[0].Identity);
+        var target = index + direction;
+        if (target < 0 || target >= order.Count)
+        {
+            return;
+        }
+
+        (order[index], order[target]) = (order[target], order[index]);
+        Change(() => _workspace.ReorderZoneIcons(zone.Id, order), zone.Id);
+        IconGrid.SelectedItem = ((IEnumerable<IconRow>)IconGrid.ItemsSource).FirstOrDefault(row => row.Identity == rows[0].Identity);
+        SetStatus("已更新手动顺序。可继续选择图标并上移 / 下移。");
+    }
+
+    private void Change(Action action, string? selectedId = null)
+    {
+        var before = _workspace.Zones.ToArray();
+        try
+        {
+            action();
+        }
+        catch
+        {
+            _workspace = new DesktopZoneWorkspace(before);
+            throw;
+        }
+
+        _undo.Push(before);
+        _dirty = true;
+        RefreshAll(selectedId);
+    }
+
+    private void ReplaceZone(DesktopZone replacement)
+    {
+        _workspace = new DesktopZoneWorkspace(_workspace.Zones.Select(zone => zone.Id == replacement.Id ? replacement : zone));
+    }
+
+    private void Undo_Click(object sender, RoutedEventArgs e) => Guard(() =>
+    {
+        if (_undo.Count == 0)
+        {
+            return;
+        }
+
+        _workspace = new DesktopZoneWorkspace(_undo.Pop());
+        _dirty = true;
+        RefreshAll();
+        SetStatus("已撤销上一次区域编辑。保存后生效于下次启动；真实桌面未修改。");
+    });
+
+    private void Save_Click(object sender, RoutedEventArgs e) => Guard(SaveConfiguration);
+
+    private void SaveConfiguration()
+    {
+        if (_loadFailed)
+        {
+            throw new InvalidOperationException("原配置加载失败，为保护原文件，本次禁止覆盖保存。");
+        }
+
+        _store.Save(_configPath, _workspace);
+        _dirty = false;
+        UpdateTitle();
+        SetStatus("区域与归属已保存。重新打开会恢复配置，但不会自动显示背景或移动图标。");
+    }
+
+    private void Layer_Click(object sender, RoutedEventArgs e) => Guard(() =>
+    {
+        if (_layer is not null)
+        {
+            StopLayer();
+            SetStatus("已隐藏桌面分区背景，真实图标位置从未改变。");
+            return;
+        }
+
+        var service = new DesktopLayerService();
+        try
+        {
+            service.Start(CreateVisuals());
+            if (!service.IsAttached)
+            {
+                throw new InvalidOperationException(service.LastError ?? "未能挂载桌面浮层。");
+            }
+
+            _layer = service;
+            LayerButton.Content = "隐藏桌面分区背景";
+            SetStatus("桌面已显示分区背景（鼠标穿透）。真实图标仍在原位置；关闭窗口会移除背景。");
+        }
+        catch
+        {
+            service.Dispose();
+            throw;
+        }
+    });
+
+    private DesktopZoneVisual[] CreateVisuals()
+    {
+        return _workspace.Zones.Where(zone => !zone.IsCollapsed)
+            .Select(zone => (Zone: zone, Monitor: _monitors.FirstOrDefault(monitor => monitor.DeviceName == zone.MonitorId)))
+            .Where(item => item.Monitor is not null)
+            .Select(item => new DesktopZoneVisual(item.Zone.Id, item.Zone.Title,
+                item.Zone.Bounds.ToPixelRect(item.Monitor!.Bounds), AccentColor(item.Zone),
+                item.Zone.Style.BackgroundOpacity, item.Zone.Style.BorderOpacity, item.Zone.Style.CornerRadius)).ToArray();
+    }
+
+    private void StopLayer()
+    {
+        _layer?.Dispose();
+        _layer = null;
+        LayerButton.Content = "显示桌面分区背景";
+    }
+
+    private void ZoneList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready || _refreshing)
+        {
+            return;
+        }
+
+        LoadEditor();
+        var zone = SelectedZone;
+        var monitor = _monitors.FirstOrDefault(item => item.DeviceName == zone?.MonitorId);
+        if (monitor is not null)
+        {
+            PreviewMonitor.SelectedItem = monitor;
+        }
+
+        DrawPreview();
+    }
+
+    private void PreviewMonitor_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_ready && !_refreshing)
+        {
+            DrawPreview();
+        }
+    }
+
+    private void Search_TextChanged(object sender, TextChangedEventArgs e) => RefreshIconRows();
+    private void Filter_Changed(object sender, RoutedEventArgs e) => RefreshIconRows();
+
+    private void UpdateTitle()
+    {
+        Title = $"DesktopZones · {(_demo ? "演示数据" : "安全预览测试版")} 0.1{(_dirty ? " · 未保存" : "")}";
+        ConfigPathText.Text = (_loadFailed ? "配置异常，已禁止覆盖保存 | " : "配置：") + _configPath;
+        UndoButton.IsEnabled = _undo.Count > 0;
+        SaveButton.IsEnabled = !_loadFailed;
+    }
+
+    private void Window_Closing(object? sender, CancelEventArgs e)
+    {
+        CancelDrag();
+        if (!_dirty || _smoke || _loadFailed)
+        {
+            return;
+        }
+
+        var choice = MessageBox.Show(this, "区域配置尚未保存。是否保存后退出？\n（右侧尚未点击“更新”的输入不在保存范围内。）", "退出测试版",
+            MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+        if (choice == MessageBoxResult.Cancel)
+        {
+            e.Cancel = true;
+        }
+        else if (choice == MessageBoxResult.Yes)
+        {
+            try
+            {
+                SaveConfiguration();
+            }
+            catch (Exception exception) when (IsExpected(exception))
+            {
+                SetStatus("保存失败，未退出：" + exception.Message, true);
+                e.Cancel = true;
+            }
+        }
+    }
+
+    private void Window_Closed(object? sender, EventArgs e)
+    {
+        _closed = true;
+        StopLayer();
+    }
+
+    private void Guard(Action action)
+    {
+        if (!_ready)
+        {
+            return;
+        }
+
+        try
+        {
+            action();
+        }
+        catch (Exception exception) when (IsExpected(exception))
+        {
+            SetStatus(exception.Message, true);
+        }
+    }
+
+    private static bool IsExpected(Exception exception) => exception is ArgumentException or InvalidOperationException
+        or IOException or UnauthorizedAccessException or Win32Exception or DesktopZoneException or DesktopZoneLayoutException
+        or DesktopLayerException or ShellDesktopException or System.Runtime.InteropServices.COMException or OverflowException;
+
+    private void SetStatus(string message, bool error = false)
+    {
+        StatusText.Text = message;
+        StatusText.Foreground = new SolidColorBrush(error ? Color.FromRgb(175, 65, 45) : Color.FromRgb(41, 89, 78));
+    }
+
+    private DesktopZone RequireZone() => SelectedZone ?? throw new InvalidOperationException("请先选择一个区域。");
+
+    private IconRow[] RequireSelectedIcons()
+    {
+        var rows = IconGrid.SelectedItems.Cast<IconRow>().ToArray();
+        return rows.Length > 0 ? rows : throw new InvalidOperationException("请在下方列表选择图标（Ctrl / Shift 可多选）。");
+    }
+
+    private static bool NearlyEqual(NormalizedRect left, NormalizedRect right) =>
+        Math.Abs(left.X - right.X) < 0.000001 && Math.Abs(left.Y - right.Y) < 0.000001
+        && Math.Abs(left.Width - right.Width) < 0.000001 && Math.Abs(left.Height - right.Height) < 0.000001;
+    private static string Percent(double value) => (value * 100).ToString("0.####", CultureInfo.CurrentCulture);
+
+    private static double ReadPercent(TextBox input)
+    {
+        if (!double.TryParse(input.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out var value) || !double.IsFinite(value))
+        {
+            throw new ArgumentException("请输入有效的百分比数字。");
+        }
+
+        return value / 100;
+    }
+
+    private static Color AccentColor(DesktopZone zone) => Color.FromRgb(
+        (byte)(zone.Style.AccentColorArgb >> 16), (byte)(zone.Style.AccentColorArgb >> 8), (byte)zone.Style.AccentColorArgb);
+
+    private static string KindLabel(DesktopIconKind kind) => kind switch
+    {
+        DesktopIconKind.Shortcut => "快捷方式",
+        DesktopIconKind.Folder => "文件夹",
+        DesktopIconKind.File => "文件",
+        DesktopIconKind.System => "系统",
+        _ => "其他",
+    };
+
+    private static DesktopSnapshot CreateDemoSnapshot()
+    {
+        string[] names = ["项目资料", "需求文档", "开发工具", "设计素材", "会议笔记", "浏览器", "灵感收藏", "待办清单", "音乐", "截图", "本周计划", "阅读列表"];
+        var icons = names.Select((name, index) => new DesktopIcon(index, name, $"demo:item-{index}", null, null,
+            index % 3 == 0 ? DesktopIconKind.Folder : DesktopIconKind.Shortcut, new PixelPoint(20 + index * 80, 100))).ToArray();
+        return new DesktopSnapshot(0, icons.Length, 1, new PixelSize(96, 100), new PixelSize(96, 100), false, 0, icons, []);
+    }
+
+    private sealed record ZoneRow(DesktopZone Zone, string Title, string Detail);
+    private sealed record IconRow(string Identity, string Name, string Kind, string Zone, string? ZoneId, bool IsUnique);
 }

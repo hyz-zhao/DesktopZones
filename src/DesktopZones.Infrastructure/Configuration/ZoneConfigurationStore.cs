@@ -1,0 +1,117 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using DesktopZones.Core.Geometry;
+using DesktopZones.Core.Zones;
+
+namespace DesktopZones.Infrastructure.Configuration;
+
+/// <summary>
+/// 仅保存 DesktopZones 自身的配置；原子替换，并保留上一次成功保存的 .bak 文件。
+/// 未知版本和无效配置一律拒绝加载，不降级覆盖。
+/// </summary>
+public sealed class ZoneConfigurationStore
+{
+    public const int CurrentSchemaVersion = 1;
+
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public DesktopZoneWorkspace Load(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (new FileInfo(path).Length > 4 * 1024 * 1024)
+        {
+            throw new InvalidDataException("区域配置超过 4 MB，已拒绝加载。");
+        }
+
+        try
+        {
+            var document = JsonSerializer.Deserialize<ConfigurationDocument>(File.ReadAllText(path), Options)
+                ?? throw new InvalidDataException("区域配置不能为空。");
+            if (document.SchemaVersion != CurrentSchemaVersion)
+            {
+                throw new InvalidDataException($"不支持配置版本 {document.SchemaVersion}，当前支持版本为 {CurrentSchemaVersion}。原文件不会被覆盖。");
+            }
+
+            if (document.Zones is null || document.Zones.Any(zone => zone is null))
+            {
+                throw new InvalidDataException("区域配置缺少有效的区域列表。");
+            }
+
+            return new DesktopZoneWorkspace(document.Zones.Select(zone => zone.ToZone()));
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentException or DesktopZoneException)
+        {
+            throw new InvalidDataException("区域配置无效，原文件不会被覆盖。", exception);
+        }
+    }
+
+    public void Save(string path, DesktopZoneWorkspace workspace)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(workspace);
+        var document = new ConfigurationDocument(
+            CurrentSchemaVersion,
+            workspace.Zones.Select(ZoneData.FromZone).ToArray());
+        var json = JsonSerializer.Serialize(document, Options) + "\n";
+        var fullPath = Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        var temporaryPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporaryPath, json, new System.Text.UTF8Encoding(false));
+            if (File.Exists(fullPath))
+            {
+                File.Replace(temporaryPath, fullPath, fullPath + ".bak");
+            }
+            else
+            {
+                File.Move(temporaryPath, fullPath);
+            }
+        }
+        finally
+        {
+            if (File.Exists(temporaryPath))
+            {
+                File.Delete(temporaryPath);
+            }
+        }
+    }
+
+    private sealed record ConfigurationDocument(int SchemaVersion, IReadOnlyList<ZoneData> Zones);
+
+    private sealed record ZoneData(
+        string Id,
+        string Title,
+        string MonitorId,
+        NormalizedRect Bounds,
+        DesktopZoneStyle Style,
+        DesktopZoneLayoutOptions Layout,
+        IReadOnlyList<string> IconIdentities,
+        bool IsLocked,
+        bool IsCollapsed)
+    {
+        public DesktopZone ToZone()
+        {
+            if (Bounds is null || Style is null || Layout is null || IconIdentities is null)
+            {
+                throw new InvalidDataException("区域配置缺少坐标、样式、布局或图标列表。");
+            }
+
+            return new DesktopZone(Id, Title, MonitorId, Bounds, Style, Layout, IconIdentities, IsLocked, IsCollapsed);
+        }
+
+        public static ZoneData FromZone(DesktopZone zone)
+        {
+            return new ZoneData(zone.Id, zone.Title, zone.MonitorId, zone.Bounds, zone.Style,
+                zone.Layout, zone.IconIdentities, zone.IsLocked, zone.IsCollapsed);
+        }
+    }
+}
