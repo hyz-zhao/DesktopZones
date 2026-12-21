@@ -138,7 +138,8 @@ public partial class MainWindow : Window
             {
                 completion.SetException(exception);
             }
-        }) { IsBackground = true, Name = "DesktopZones read-only Shell scan" };
+        })
+        { IsBackground = true, Name = "DesktopZones read-only Shell scan" };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         return completion.Task;
