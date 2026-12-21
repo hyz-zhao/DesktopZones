@@ -13,6 +13,10 @@ internal static class NativeMethods
 
     internal const int HwndTop = 0;
 
+    internal const int HwndNoTopmost = -2;
+
+    internal const int WsExTopmost = 0x00000008;
+
     internal const uint GwHwndNext = 2;
 
     internal const uint GwHwndPrev = 3;

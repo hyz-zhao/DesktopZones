@@ -4,13 +4,14 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using DesktopZones.Core.Geometry;
 using DesktopZones.Desktop.Interop;
 
 namespace DesktopZones.Desktop;
 
 /// <summary>
-/// 单个显示器上的桌面分区浮层窗口。常态模式挂到图标下方并完全鼠标穿透，编辑模式切换为可交互顶层窗口。
+/// 桌面分区浮层。默认兼容模式位于桌面宿主上方，完全鼠标穿透、非置顶、不激活。
 /// </summary>
 public sealed class DesktopLayerWindow : Window
 {
@@ -104,7 +105,10 @@ public sealed class DesktopLayerWindow : Window
             }
 
             AttachNative(attachmentPlan, interactive);
+            RenderZones();
             Opacity = 1;
+            // 首次跨入另一 DPI 显示器后，WPF 会异步采用建议尺寸。待它完成后按物理边界校准。
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(RefreshPhysicalBounds));
         }
         catch
         {
@@ -266,15 +270,13 @@ public sealed class DesktopLayerWindow : Window
         SetParentChecked(_windowHandle, IntPtr.Zero);
 
         var insertAfter = attachmentPlan.InsertAfterHandle;
-        if (interactive)
+        if (interactive || attachmentPlan.Mode == DesktopLayerAttachmentMode.TopLevelAboveDesktopHost)
         {
-            var precedingDesktopHost = NativeMethods.GetWindow(
-                attachmentPlan.DesktopHost.HostHandle,
-                NativeMethods.GwHwndPrev);
-            insertAfter = precedingDesktopHost;
+            insertAfter = GetDesktopInsertAfter(attachmentPlan.DesktopHost.HostHandle);
         }
 
-        if (insertAfter == IntPtr.Zero && !interactive)
+        if (insertAfter == IntPtr.Zero && !interactive
+            && attachmentPlan.Mode != DesktopLayerAttachmentMode.TopLevelAboveDesktopHost)
         {
             insertAfter = attachmentPlan.DesktopHost.HostHandle;
         }
@@ -286,6 +288,84 @@ public sealed class DesktopLayerWindow : Window
             Monitor.Bounds.Y,
             Monitor.Bounds.Width,
             Monitor.Bounds.Height);
+    }
+
+    /// <summary>
+    /// Explorer 点击/显示桌面后会改变 Z 序。仅调整本程序浮层，不激活、不置顶、不重建窗口。
+    /// </summary>
+    internal void RefreshDesktopZOrder(IReadOnlySet<IntPtr> layerHandles)
+    {
+        RefreshPhysicalBounds();
+        if (_windowHandle == IntPtr.Zero || _isInteractive
+            || _attachmentPlan?.Mode != DesktopLayerAttachmentMode.TopLevelAboveDesktopHost)
+        {
+            return;
+        }
+
+        var preceding = NativeMethods.GetWindow(_attachmentPlan.DesktopHost.HostHandle, NativeMethods.GwHwndPrev);
+        // 多屏浮层作为一组位于桌面上方；不在每次轮询中反复交换窗口顺序。
+        var sibling = preceding;
+        while (layerHandles.Contains(sibling))
+        {
+            if (sibling == _windowHandle)
+            {
+                return;
+            }
+
+            sibling = NativeMethods.GetWindow(sibling, NativeMethods.GwHwndPrev);
+        }
+
+        if (!NativeMethods.SetWindowPos(_windowHandle, GetDesktopInsertAfter(_attachmentPlan.DesktopHost.HostHandle), 0, 0, 0, 0,
+            NativeMethods.SwpNoMove | NativeMethods.SwpNoSize | NativeMethods.SwpNoActivate | NativeMethods.SwpNoOwnerZOrder))
+        {
+            throw new DesktopLayerException("恢复桌面分区层级失败。", new Win32Exception(Marshal.GetLastPInvokeError()));
+        }
+    }
+
+    private void RefreshPhysicalBounds()
+    {
+        if (_windowHandle == IntPtr.Zero || _attachmentPlan is null || !IsLoaded)
+        {
+            return;
+        }
+
+        var dpi = VisualTreeHelper.GetDpi(this);
+        Width = Monitor.Bounds.Width / dpi.DpiScaleX;
+        Height = Monitor.Bounds.Height / dpi.DpiScaleY;
+        _canvas.Width = Width;
+        _canvas.Height = Height;
+
+        if (!NativeMethods.GetWindowRect(_windowHandle, out var actual)
+            || actual.ToPixelRect() == Monitor.Bounds)
+        {
+            return;
+        }
+
+        var x = Monitor.Bounds.X;
+        var y = Monitor.Bounds.Y;
+        if (_attachmentPlan.IsChildAttachment && !_isInteractive)
+        {
+            var origin = GetClientOriginOnScreen(_attachmentPlan.ParentHandle);
+            x -= origin.X;
+            y -= origin.Y;
+        }
+
+        if (!NativeMethods.SetWindowPos(_windowHandle, IntPtr.Zero, x, y,
+            Monitor.Bounds.Width, Monitor.Bounds.Height,
+            NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate | NativeMethods.SwpNoOwnerZOrder))
+        {
+            throw new DesktopLayerException("校准桌面分区物理尺寸失败。", new Win32Exception(Marshal.GetLastPInvokeError()));
+        }
+    }
+
+    private static IntPtr GetDesktopInsertAfter(IntPtr desktopHostHandle)
+    {
+        var preceding = NativeMethods.GetWindow(desktopHostHandle, NativeMethods.GwHwndPrev);
+        // 紧邻桌面的是任务栏等置顶窗口时，不能沿用它的 TOPMOST 分组。
+        return preceding == IntPtr.Zero
+            || (TryReadWindowLong(preceding, NativeMethods.GwlExStyle) & NativeMethods.WsExTopmost) != 0
+                ? new IntPtr(NativeMethods.HwndNoTopmost)
+                : preceding;
     }
 
     private void RenderZones()
@@ -318,9 +398,12 @@ public sealed class DesktopLayerWindow : Window
                 Width = dipBounds.Width,
                 Height = dipBounds.Height,
                 CornerRadius = new CornerRadius(Math.Max(0, zone.CornerRadius)),
-                Background = CreateBrush(zone.AccentColor, zone.BackgroundOpacity),
+                Background = CreateBrush(zone.AccentColor,
+                    _attachmentPlan?.Mode == DesktopLayerAttachmentMode.TopLevelAboveDesktopHost
+                        ? Math.Min(zone.BackgroundOpacity, 0.08)
+                        : zone.BackgroundOpacity),
                 BorderBrush = CreateBrush(zone.AccentColor, zone.BorderOpacity),
-                BorderThickness = new Thickness(1),
+                BorderThickness = new Thickness(2),
                 ClipToBounds = true,
                 SnapsToDevicePixels = true,
             };
@@ -331,6 +414,8 @@ public sealed class DesktopLayerWindow : Window
                 {
                     Text = zone.Title,
                     Margin = new Thickness(12, 8, 12, 0),
+                    Background = new SolidColorBrush(Color.FromArgb(190, 18, 38, 61)),
+                    Padding = new Thickness(8, 3, 8, 3),
                     FontSize = 14,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = new SolidColorBrush(Color.FromArgb(230, 255, 255, 255)),
@@ -418,7 +503,7 @@ public sealed class DesktopLayerWindow : Window
         int width,
         int height)
     {
-        const uint flags = NativeMethods.SwpNoActivate | NativeMethods.SwpFrameChanged;
+        const uint flags = NativeMethods.SwpNoActivate | NativeMethods.SwpFrameChanged | NativeMethods.SwpNoOwnerZOrder;
 
         if (!NativeMethods.SetWindowPos(
                 windowHandle,

@@ -225,6 +225,16 @@ internal static class Program
         timer.Start();
         Dispatcher.PushFrame(frame);
 
+        if (!service.ReconcileNow())
+        {
+            throw new DesktopLayerException(service.LastError ?? "浮层持续显示验证失败。");
+        }
+
+        LayerSmokeAssertions.Verify(service);
+        diagnostics.AddRange(service.Windows.Select(window => new LayerDiagnosticSnapshot(
+            "持续显示后：层级、穿透、非置顶校验通过",
+            window.GetDiagnostics())));
+
         return diagnostics;
     }
     private static void WriteReadable(

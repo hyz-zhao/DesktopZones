@@ -186,6 +186,12 @@ public sealed class DesktopLayerService : IDisposable
 
             if (IsCurrentLayoutValid(monitors, attachmentPlan))
             {
+                var layerHandles = _windows.Select(window => window.GetDiagnostics().WindowHandle).ToHashSet();
+                foreach (var window in _windows)
+                {
+                    window.RefreshDesktopZOrder(layerHandles);
+                }
+
                 LastError = null;
                 return true;
             }

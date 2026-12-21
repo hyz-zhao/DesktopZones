@@ -479,7 +479,7 @@ public partial class MainWindow : Window
 
             _layer = service;
             LayerButton.Content = "隐藏桌面分区背景";
-            SetStatus("桌面已显示分区背景（鼠标穿透）。真实图标仍在原位置；关闭窗口会移除背景。");
+            SetStatus("已启用兼容标记层（鼠标穿透、非置顶）。请最小化查看桌面；图标仍在原位置，关闭程序会隐藏标记。");
         }
         catch
         {
@@ -536,7 +536,7 @@ public partial class MainWindow : Window
 
     private void UpdateTitle()
     {
-        Title = $"DesktopZones · {(_demo ? "演示数据" : "安全预览测试版")} 0.1{(_dirty ? " · 未保存" : "")}";
+        Title = $"DesktopZones · {(_demo ? "演示数据" : "安全预览测试版")} 0.1.1{(_dirty ? " · 未保存" : "")}";
         ConfigPathText.Text = (_loadFailed ? "配置异常，已禁止覆盖保存 | " : "配置：") + _configPath;
         UndoButton.IsEnabled = _undo.Count > 0;
         SaveButton.IsEnabled = !_loadFailed;
