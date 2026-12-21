@@ -6,7 +6,7 @@ DesktopZones 通过保留 Windows 原生桌面图标，在桌面上绘制分区�
 
 ## 项目状态
 
-当前处于 **方案设计与 P0 技术验证阶段**。桌面图标只读扫描、快照存储、安全移动计划和只读预演已经实现；真实桌面位置写入仍待受控验证，桌面分区 UI 尚未开始。
+当前处于 **P0 技术验证阶段**。桌面图标只读扫描、快照存储、安全移动计划、只读预演，以及桌面浮层 P0 基础层已经实现；真实桌面位置写入、真实 Explorer 重启恢复和 Shell/WPF 坐标精确对应仍待受控验证，区域模型与桌面分区 UI 尚未开始。
 
 - [x] 产品与技术设计方案
 - [x] 项目仓库初始化
@@ -14,8 +14,10 @@ DesktopZones 通过保留 Windows 原生桌面图标，在桌面上绘制分区�
 - [x] Shell 桌面图标只读扫描
 - [x] 图标移动计划、位置校验与恢复预演
 - [x] 带版本号的 JSON 快照存储
+- [x] 桌面浮层 P0 基础层：多显示器、Per-Monitor DPI、壁纸 WorkerW 挂载、鼠标穿透与编辑模式
 - [ ] Shell 位置写入的真实桌面验证
-- [ ] 桌面浮层技术验证
+- [ ] 真实 Explorer 重启与 Shell/WPF 坐标精确对应验证
+- [ ] 区域模型与布局引擎
 - [ ] MVP 实现
 
 完整方案见：[docs/设计方案.md](docs/设计方案.md)
@@ -46,6 +48,7 @@ DesktopZones 通过保留 Windows 原生桌面图标，在桌面上绘制分区�
 | `DesktopZones.Desktop` | 桌面浮层、鼠标穿透、DPI 与显示器坐标 |
 | `DesktopZones.Infrastructure` | JSON 快照存储、配置、日志与后续启动项能力 |
 | `DesktopZones.ShellProbe` | P0 阶段桌面 Shell 扫描与位置操作验证工具 |
+| `DesktopZones.DesktopProbe` | 桌面显示器、DPI、宿主窗口与浮层烟雾测试工具 |
 
 ## 开发环境
 
@@ -95,6 +98,34 @@ dotnet run --project tools/DesktopZones.ShellProbe/DesktopZones.ShellProbe.cspro
 dotnet run --project tools/DesktopZones.ShellProbe/DesktopZones.ShellProbe.csproj -- --restore .\desktop.json
 ```
 
+## DesktopProbe 技术验证
+
+`DesktopZones.DesktopProbe` 用于验证桌面浮层所依赖的显示环境，不移动、选择或修改任何桌面图标和真实文件。
+
+已支持：
+
+- 枚举显示器物理边界、工作区、主屏标记和每显示器 DPI 缩放
+- 读取负坐标显示器布局
+- 定位 `Progman` / `WorkerW` 下的 `SHELLDLL_DefView`
+- 生成壁纸 `WorkerW` 挂载计划与顶层降级计划
+- 短暂显示每显示器一个鼠标穿透浮层，并输出窗口样式、父窗口和物理边界诊断
+- 验证常态与编辑模式切换、恢复常态，以及布局未变化时不重建窗口
+
+### 使用示例
+
+```powershell
+# 输出可读的显示器、DPI、桌面宿主和挂载计划
+dotnet run --project tools/DesktopZones.DesktopProbe/DesktopZones.DesktopProbe.csproj
+
+# 以 JSON 输出探测结果
+dotnet run --project tools/DesktopZones.DesktopProbe/DesktopZones.DesktopProbe.csproj -- --json
+
+# 显示 1 秒测试浮层，并验证编辑模式切换与恢复
+dotnet run --project tools/DesktopZones.DesktopProbe/DesktopZones.DesktopProbe.csproj -- --smoke-layer --smoke-interactive --seconds 1
+```
+
+> 当前尚未执行真实 Explorer 重启验证，也未在真实桌面上执行 `ShellProbe --allow-write` 写入验证。
+
 ## 快速开始
 
 ```powershell
@@ -102,4 +133,4 @@ dotnet build DesktopZones.sln
 dotnet test DesktopZones.sln --no-build
 ```
 
-下一步将完成受控的真实位置写入验证，然后实现桌面浮层 P0 原型和区域布局模型。
+下一步将先实现区域模型与网格布局引擎，再把区域配置接入 JSON 存储和管理界面；真实位置写入、Shell/WPF 坐标精确对应和真实 Explorer 重启验证将在用户确认后分步完成。

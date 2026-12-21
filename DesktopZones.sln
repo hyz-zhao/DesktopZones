@@ -25,6 +25,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DesktopZones.Core.Tests", "
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DesktopZones.Infrastructure.Tests", "tests\DesktopZones.Infrastructure.Tests\DesktopZones.Infrastructure.Tests.csproj", "{7729C6B9-F480-4BBD-8CB9-987A70524779}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DesktopZones.Desktop.Tests", "tests\DesktopZones.Desktop.Tests\DesktopZones.Desktop.Tests.csproj", "{D753BA93-A9B0-4DB2-BEB8-F164BF71807D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DesktopZones.DesktopProbe", "tools\DesktopZones.DesktopProbe\DesktopZones.DesktopProbe.csproj", "{413E2855-D538-490D-BF01-BAE97C77B014}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -66,6 +70,14 @@ Global
 		{7729C6B9-F480-4BBD-8CB9-987A70524779}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{7729C6B9-F480-4BBD-8CB9-987A70524779}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{7729C6B9-F480-4BBD-8CB9-987A70524779}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D753BA93-A9B0-4DB2-BEB8-F164BF71807D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D753BA93-A9B0-4DB2-BEB8-F164BF71807D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D753BA93-A9B0-4DB2-BEB8-F164BF71807D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D753BA93-A9B0-4DB2-BEB8-F164BF71807D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{413E2855-D538-490D-BF01-BAE97C77B014}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{413E2855-D538-490D-BF01-BAE97C77B014}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{413E2855-D538-490D-BF01-BAE97C77B014}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{413E2855-D538-490D-BF01-BAE97C77B014}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{29876598-C27A-45A1-9DE7-61FAE26E9BDB} = {40103000-0091-4E5F-BB72-440254BD5A82}
@@ -76,5 +88,7 @@ Global
 		{C98E0075-1E1E-423C-97C0-4FF5D285ACE4} = {976E188C-1B8F-4D85-98BE-69726A34DBED}
 		{A841D5F0-A67F-435A-8211-16927B008A94} = {5390C6ED-CF19-417C-82DE-2419E45E05E3}
 		{7729C6B9-F480-4BBD-8CB9-987A70524779} = {5390C6ED-CF19-417C-82DE-2419E45E05E3}
+		{D753BA93-A9B0-4DB2-BEB8-F164BF71807D} = {5390C6ED-CF19-417C-82DE-2419E45E05E3}
+		{413E2855-D538-490D-BF01-BAE97C77B014} = {976E188C-1B8F-4D85-98BE-69726A34DBED}
 	EndGlobalSection
 EndGlobal
