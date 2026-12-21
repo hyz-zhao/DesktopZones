@@ -6,12 +6,15 @@ DesktopZones 通过保留 Windows 原生桌面图标，在桌面上绘制分区�
 
 ## 项目状态
 
-当前处于 **方案设计与 P0 技术验证阶段**，尚未发布可运行版本。
+当前处于 **方案设计与 P0 技术验证阶段**。桌面图标只读扫描、快照存储、安全移动计划和只读预演已经实现；真实桌面位置写入仍待受控验证，桌面分区 UI 尚未开始。
 
 - [x] 产品与技术设计方案
 - [x] 项目仓库初始化
-- [ ] .NET 8 开发环境
-- [ ] Shell 桌面图标技术验证
+- [x] .NET 8 开发环境
+- [x] Shell 桌面图标只读扫描
+- [x] 图标移动计划、位置校验与恢复预演
+- [x] 带版本号的 JSON 快照存储
+- [ ] Shell 位置写入的真实桌面验证
 - [ ] 桌面浮层技术验证
 - [ ] MVP 实现
 
@@ -24,24 +27,25 @@ DesktopZones 通过保留 Windows 原生桌面图标，在桌面上绘制分区�
 - 手动操作优先，自动分类仅作为建议
 - 所有整理操作都可撤销、可恢复
 - 从架构上支持多显示器和 Per-Monitor DPI
+- 写入操作必须显式开启，并在写入前保存完整快照
 
 ## 技术栈
 
 - C# / .NET 8
 - WPF
 - Windows Shell API（`IFolderView` / `IFolderView2`）
-- 本地 JSON 配置
+- 本地 JSON 配置与快照
 
-## 计划中的模块
+## 模块划分
 
 | 模块 | 职责 |
 |---|---|
 | `DesktopZones.App` | WPF 界面、托盘、快捷键、单实例 |
-| `DesktopZones.Core` | 区域、图标、布局、快照等领域模型 |
-| `DesktopZones.Shell` | Windows 桌面视图与图标位置接口 |
+| `DesktopZones.Core` | 图标身份、移动计划、位置校验、几何模型 |
+| `DesktopZones.Shell` | 桌面视图扫描、安全位置写入与回滚 |
 | `DesktopZones.Desktop` | 桌面浮层、鼠标穿透、DPI 与显示器坐标 |
-| `DesktopZones.Infrastructure` | 配置、日志、启动项、版本迁移 |
-| `DesktopZones.ShellProbe` | P0 阶段桌面 Shell 技术验证工具 |
+| `DesktopZones.Infrastructure` | JSON 快照存储、配置、日志与后续启动项能力 |
+| `DesktopZones.ShellProbe` | P0 阶段桌面 Shell 扫描与位置操作验证工具 |
 
 ## 开发环境
 
@@ -49,10 +53,53 @@ DesktopZones 通过保留 Windows 原生桌面图标，在桌面上绘制分区�
 - .NET 8 SDK
 - Visual Studio 2022 或 JetBrains Rider（可选）
 
+## ShellProbe 技术验证
+
+`DesktopZones.ShellProbe` 通过 `IShellWindows -> IServiceProvider -> IShellBrowser -> IFolderView / IFolderView2` 读取桌面视图，并提供受控的位置操作预演与写入入口。
+
+已支持：
+
+- 读取桌面窗口句柄、图标数量、视图模式、图标间距与自动排列状态
+- 读取图标序号、显示名、解析名、文件系统路径、Item ID、类型与坐标
+- 保存带 Schema 版本和保存时间的 UTF-8 JSON 快照
+- 按当前图标索引生成移动计划并执行只读预演
+- 按已保存快照生成恢复计划并执行只读预演
+- 写入前重新扫描、重新获取 PIDL 并核对稳定图标身份
+- 写入后校验位置，失败时尝试整批回滚
+
+### 安全约束
+
+- 默认严格只读；`--move` 和 `--restore` 不带 `--allow-write` 时只做预演
+- `--allow-write` 必须同时提供 `--save`
+- 自动排列开启或状态未知时拒绝生成移动计划
+- 不修改自动排列设置或 Folder Flags
+- 只调整 Shell 图标显示位置，不移动、重命名或删除真实文件
+- 当前尚未在真实桌面上执行 `--allow-write` 写入验证
+
+### 使用示例
+
+```powershell
+# 查看帮助
+dotnet run --project tools/DesktopZones.ShellProbe/DesktopZones.ShellProbe.csproj -- --help
+
+# 输出可读桌面快照
+dotnet run --project tools/DesktopZones.ShellProbe/DesktopZones.ShellProbe.csproj
+
+# 输出 UTF-8 JSON，并保存完整快照
+dotnet run --project tools/DesktopZones.ShellProbe/DesktopZones.ShellProbe.csproj -- --json --save .\desktop.json
+
+# 只读移动预演：将索引 0 的图标移动到 (200, 300)，不会写入
+dotnet run --project tools/DesktopZones.ShellProbe/DesktopZones.ShellProbe.csproj -- --move 0:200,300
+
+# 只读恢复预演：不会写入
+dotnet run --project tools/DesktopZones.ShellProbe/DesktopZones.ShellProbe.csproj -- --restore .\desktop.json
+```
+
 ## 快速开始
 
 ```powershell
 dotnet build DesktopZones.sln
+dotnet test DesktopZones.sln --no-build
 ```
 
-> 项目骨架将在 P0 阶段逐步补齐。
+下一步将完成受控的真实位置写入验证，然后实现桌面浮层 P0 原型和区域布局模型。

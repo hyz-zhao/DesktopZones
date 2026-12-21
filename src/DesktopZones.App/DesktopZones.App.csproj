@@ -1,0 +1,18 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\DesktopZones.Core\DesktopZones.Core.csproj" />
+    <ProjectReference Include="..\DesktopZones.Shell\DesktopZones.Shell.csproj" />
+    <ProjectReference Include="..\DesktopZones.Desktop\DesktopZones.Desktop.csproj" />
+    <ProjectReference Include="..\DesktopZones.Infrastructure\DesktopZones.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+
+</Project>
