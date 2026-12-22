@@ -4,6 +4,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using DesktopZones.Core.Geometry;
 using DesktopZones.Core.Zones;
+using DesktopZones.Desktop;
 
 namespace DesktopZones.App;
 
@@ -16,69 +17,80 @@ public partial class MainWindow
 
     private void DrawPreview()
     {
-        if (!_ready || SelectedMonitor is not { } monitor)
-        {
-            return;
-        }
-
+        if (!_ready || SelectedMonitor is not { } monitor) return;
         PreviewCanvas.Children.Clear();
         PreviewCanvas.Width = monitor.Bounds.Width;
         PreviewCanvas.Height = monitor.Bounds.Height;
         var unit = monitor.Bounds.Width / 1100.0;
         var selectedId = SelectedZone?.Id;
-        var workArea = monitor.WorkArea;
-        var workBorder = new Border
-        {
-            Width = workArea.Width,
-            Height = workArea.Height,
-            BorderBrush = new SolidColorBrush(Color.FromArgb(65, 180, 205, 230)),
-            BorderThickness = new Thickness(1.5 * unit),
-            IsHitTestVisible = false,
-        };
-        Canvas.SetLeft(workBorder, workArea.X - monitor.Bounds.X);
-        Canvas.SetTop(workBorder, workArea.Y - monitor.Bounds.Y);
-        PreviewCanvas.Children.Add(workBorder);
-
         foreach (var zone in _workspace.Zones.Where(zone => zone.MonitorId == monitor.DeviceName))
         {
             var bounds = zone.Bounds.ToPixelRect(monitor.Bounds);
             var color = AccentColor(zone);
-            var border = new Border
+            var entries = DesktopBoxContentResolver.Resolve(zone, _snapshot.Icons);
+            var box = new Border
             {
-                Width = Math.Max(1, bounds.Width),
-                Height = Math.Max(1, bounds.Height),
-                Background = new SolidColorBrush(Color.FromArgb(45, color.R, color.G, color.B)),
+                Width = Math.Max(1, bounds.Width), Height = Math.Max(1, bounds.Height),
+                Background = new SolidColorBrush(Color.FromArgb(235, 20, 35, 56)),
                 BorderBrush = new SolidColorBrush(color),
                 BorderThickness = new Thickness((zone.Id == selectedId ? 3 : 1.3) * unit),
-                CornerRadius = new CornerRadius(12 * unit),
+                CornerRadius = new CornerRadius(12 * unit), ClipToBounds = true,
                 Cursor = zone.IsLocked ? Cursors.Arrow : Cursors.SizeAll,
-                ToolTip = $"{zone.Title} · {zone.IconIdentities.Count} 个图标" + (zone.IsLocked ? " · 已锁定" : " · 拖动移动"),
+                ToolTip = $"{zone.Title} · {entries.Count} 项 · 桌面小框内可滚动",
             };
-            border.Child = new TextBlock
+            var content = new Canvas { ClipToBounds = true, IsHitTestVisible = false };
+            box.Child = content;
+            content.Children.Add(new TextBlock
             {
-                Text = zone.Title + (zone.IsLocked ? "  [锁定]" : ""),
-                Foreground = Brushes.White,
-                FontWeight = FontWeights.SemiBold,
-                FontSize = Math.Max(10, Math.Min(20 * unit, zone.Style.TitleBarHeight * 0.6)),
-                Margin = new Thickness(11 * unit, 4, 9 * unit, 0),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                IsHitTestVisible = false,
+                Text = zone.Title + $" · {entries.Count}" + (zone.IsLocked ? " [锁定]" : ""),
+                Foreground = Brushes.White, FontSize = 18 * unit, FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(10 * unit, 5 * unit, 0, 0),
+                MaxWidth = Math.Max(1, bounds.Width - 24 * unit), TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            var cellWidth = 80 * monitor.DpiScaleX;
+            var cellHeight = 88 * monitor.DpiScaleY;
+            var columns = Math.Max(1, (int)((bounds.Width - 28 * monitor.DpiScaleX) / cellWidth));
+            var rows = Math.Max(0, (int)((bounds.Height - 70 * monitor.DpiScaleY) / cellHeight));
+            var visibleCount = Math.Min(entries.Count, columns * rows);
+            for (var index = 0; index < visibleCount; index++)
+            {
+                var entry = entries[index];
+                var item = new StackPanel { Width = cellWidth * 0.88 };
+                item.Children.Add(new Border
+                {
+                    Width = 26 * monitor.DpiScaleX, Height = 28 * monitor.DpiScaleY,
+                    CornerRadius = new CornerRadius(4),
+                    Background = entry.Icon?.Kind == Core.Desktop.DesktopIconKind.Folder
+                        ? new SolidColorBrush(Color.FromRgb(235, 189, 102)) : new SolidColorBrush(Color.FromRgb(161, 201, 241)),
+                    Margin = new Thickness(0, 0, 0, 5 * monitor.DpiScaleY),
+                });
+                item.Children.Add(new TextBlock
+                {
+                    Text = entry.DisplayName, Foreground = Brushes.White, FontSize = 15 * unit,
+                    TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center,
+                });
+                Canvas.SetLeft(item, 12 * monitor.DpiScaleX + index % columns * cellWidth);
+                Canvas.SetTop(item, 40 * monitor.DpiScaleY + index / columns * cellHeight);
+                content.Children.Add(item);
+            }
+            var hint = new TextBlock
+            {
+                Text = entries.Count > visibleCount ? $"还有 {entries.Count - visibleCount} 项 ↓ 滚动查看" : "双击打开 · 可滚动",
+                FontSize = 13 * unit, Foreground = new SolidColorBrush(Color.FromRgb(160, 190, 220)),
             };
-            border.MouseLeftButtonDown += (_, args) => BeginDrag(zone.Id, false, args);
-            Canvas.SetLeft(border, bounds.X - monitor.Bounds.X);
-            Canvas.SetTop(border, bounds.Y - monitor.Bounds.Y);
-            PreviewCanvas.Children.Add(border);
-
+            Canvas.SetLeft(hint, 10 * monitor.DpiScaleX);
+            Canvas.SetTop(hint, Math.Max(0, bounds.Height - 26 * monitor.DpiScaleY));
+            content.Children.Add(hint);
+            box.MouseLeftButtonDown += (_, args) => BeginDrag(zone.Id, false, args);
+            Canvas.SetLeft(box, bounds.X - monitor.Bounds.X);
+            Canvas.SetTop(box, bounds.Y - monitor.Bounds.Y);
+            PreviewCanvas.Children.Add(box);
             if (zone.Id == selectedId && !zone.IsLocked)
             {
                 var grip = new Border
                 {
-                    Width = 15 * unit,
-                    Height = 15 * unit,
-                    Background = new SolidColorBrush(color),
-                    CornerRadius = new CornerRadius(3 * unit),
-                    Cursor = Cursors.SizeNWSE,
-                    ToolTip = "拖动缩放区域",
+                    Width = 15 * unit, Height = 15 * unit, Background = new SolidColorBrush(color),
+                    Cursor = Cursors.SizeNWSE, ToolTip = "拖动缩放收纳框",
                 };
                 grip.MouseLeftButtonDown += (_, args) => BeginDrag(zone.Id, true, args);
                 Canvas.SetLeft(grip, bounds.Right - monitor.Bounds.X - 15 * unit);
@@ -86,56 +98,7 @@ public partial class MainWindow
                 PreviewCanvas.Children.Add(grip);
             }
         }
-
-        if (_plan is null)
-        {
-            return;
-        }
-
-        var icons = _snapshot.Icons.GroupBy(Core.Desktop.DesktopIconIdentityResolver.Resolve)
-            .ToDictionary(group => group.Key, group => group.First());
-        var visibleZoneIds = _workspace.Zones.Where(zone => zone.MonitorId == monitor.DeviceName)
-            .Select(zone => zone.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (var placement in _plan.Placements.Where(placement => visibleZoneIds.Contains(placement.ZoneId)))
-        {
-            if (!icons.TryGetValue(placement.IconIdentity, out var icon))
-            {
-                continue;
-            }
-
-            var panel = new StackPanel
-            {
-                Width = _plan.IconSpacing.Width * 0.92,
-                Height = _plan.IconSpacing.Height * 0.95,
-                Background = Brushes.Transparent,
-                ToolTip = icon.DisplayName,
-            };
-            panel.MouseLeftButtonDown += (_, args) => BeginDrag(placement.ZoneId, false, args);
-            panel.Children.Add(new Border
-            {
-                Width = 22 * unit,
-                Height = 24 * unit,
-                Background = icon.Kind == Core.Desktop.DesktopIconKind.Folder
-                    ? new SolidColorBrush(Color.FromRgb(235, 189, 102))
-                    : new SolidColorBrush(Color.FromRgb(161, 201, 241)),
-                CornerRadius = new CornerRadius(4 * unit),
-                Margin = new Thickness(0, 0, 0, 4 * unit),
-            });
-            panel.Children.Add(new TextBlock
-            {
-                Text = icon.DisplayName,
-                Foreground = Brushes.White,
-                FontSize = 17 * unit,
-                TextAlignment = TextAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxHeight = 38 * unit,
-            });
-            Canvas.SetLeft(panel, placement.TargetPosition.X - monitor.Bounds.X);
-            Canvas.SetTop(panel, placement.TargetPosition.Y - monitor.Bounds.Y);
-            PreviewCanvas.Children.Add(panel);
-        }
     }
-
     private void BeginDrag(string zoneId, bool resize, MouseButtonEventArgs args)
     {
         if (!_ready)
@@ -190,6 +153,7 @@ public partial class MainWindow
                 Math.Clamp(bounds.Y + dy, 0, Math.Max(0, 1 - bounds.Height)), bounds.Width, bounds.Height);
         updated = new NormalizedRect(Math.Round(updated.X, 6), Math.Round(updated.Y, 6),
             Math.Round(updated.Width, 6), Math.Round(updated.Height, 6));
+        updated = DesktopBoxGeometry.ToNormalized(DesktopBoxGeometry.ClampToWorkArea(updated.ToPixelRect(SelectedMonitor!.Bounds), SelectedMonitor), SelectedMonitor);
         ReplaceZone(original.MoveTo(updated));
         RefreshPlan();
     }
@@ -214,7 +178,7 @@ public partial class MainWindow
         }
 
         RefreshAll(original.Id);
-        SetStatus("区域预览已更新。点击“应用到桌面”更新实际图标位置。");
+        SetStatus("收纳框位置和尺寸已更新；更多内容在桌面框内滚动浏览。");
     }
 
     private void PreviewCanvas_LostMouseCapture(object sender, MouseEventArgs e) => CancelDrag();

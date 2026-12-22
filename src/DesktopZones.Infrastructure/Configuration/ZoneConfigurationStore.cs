@@ -24,7 +24,11 @@ public sealed class ZoneConfigurationStore
     };
 
     public DesktopZoneWorkspace Load(string path)
+        => Load(path, out _);
+
+    public DesktopZoneWorkspace Load(string path, out bool needsCompactLayout)
     {
+        needsCompactLayout = false;
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (new FileInfo(path).Length > 4 * 1024 * 1024)
         {
@@ -39,12 +43,17 @@ public sealed class ZoneConfigurationStore
             {
                 throw new InvalidDataException($"不支持配置版本 {document.SchemaVersion}，当前支持版本为 {CurrentSchemaVersion}。原文件不会被覆盖。");
             }
+            if (document.BoxLayoutVersion is < 0 or > 1)
+            {
+                throw new InvalidDataException("不支持当前收纳框布局版本，原文件不会被覆盖。");
+            }
 
             if (document.Zones is null || document.Zones.Any(zone => zone is null))
             {
                 throw new InvalidDataException("区域配置缺少有效的区域列表。");
             }
 
+            needsCompactLayout = document.BoxLayoutVersion < 1;
             return new DesktopZoneWorkspace(document.Zones.Select(zone => zone.ToZone()));
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or DesktopZoneException)
@@ -59,7 +68,7 @@ public sealed class ZoneConfigurationStore
         ArgumentNullException.ThrowIfNull(workspace);
         var document = new ConfigurationDocument(
             CurrentSchemaVersion,
-            workspace.Zones.Select(ZoneData.FromZone).ToArray());
+            workspace.Zones.Select(ZoneData.FromZone).ToArray(), BoxLayoutVersion: 1);
         var json = JsonSerializer.Serialize(document, Options) + "\n";
         var fullPath = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
@@ -85,7 +94,7 @@ public sealed class ZoneConfigurationStore
         }
     }
 
-    private sealed record ConfigurationDocument(int SchemaVersion, IReadOnlyList<ZoneData> Zones);
+    private sealed record ConfigurationDocument(int SchemaVersion, IReadOnlyList<ZoneData> Zones, int BoxLayoutVersion = 0);
 
     private sealed record ZoneData(
         string Id,

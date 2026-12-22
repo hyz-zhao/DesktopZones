@@ -3,7 +3,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
-$output = Join-Path $root "artifacts\DesktopZones-0.2.0-test-win-x64"
+$output = Join-Path $root "artifacts\DesktopZones-0.3.0-test-win-x64"
 & $DotnetPath publish (Join-Path $root "src\DesktopZones.App\DesktopZones.App.csproj") -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o $output
 if ($LASTEXITCODE -ne 0) { throw "Publish failed: $LASTEXITCODE" }
 Copy-Item -LiteralPath (Join-Path $root "docs\测试版使用说明.md") -Destination (Join-Path $output "README.md") -Force

@@ -20,6 +20,11 @@ public partial class MainWindow
         try
         {
             Check(!ApplyDesktopButton.IsEnabled && !RestoreDesktopButton.IsEnabled, "自动冒烟禁止真实位置写入入口");
+            if (Environment.GetCommandLineArgs().Contains("--smoke-boxes"))
+            {
+                await RunBoxesSmokeAsync(output, report);
+                return;
+            }
             if (!_demo)
             {
                 Check(_snapshot.DesktopWindowHandle != 0 && _snapshot.Icons.Count > 0, "真实桌面只读扫描");
@@ -50,7 +55,7 @@ public partial class MainWindow
 
             Assign_Click(this, new RoutedEventArgs());
             Check(_workspace.GetZone(id).IconIdentities.Count == 3, "多选分配、跨区唯一归属");
-            Check(_plan is not null && _plan.Placements.Count == 12, "网格预览覆盖全部演示图标");
+            Check(CreateBoxes().Sum(box => box.Items.Count) == 12, "收纳框内容保留全部演示图标");
             SearchBox.Text = "需求";
             Check(((IEnumerable<IconRow>)IconGrid.ItemsSource).Count() == 1, "名称搜索");
             SearchBox.Text = "";
@@ -108,8 +113,7 @@ public partial class MainWindow
 
             _dirty = false;
             RefreshAll("work");
-            var desktopPlan = DesktopZoneApplicationPlanner.CreateMovePlan(_snapshot, _plan!, _coordinates);
-            Check(desktopPlan.Moves.Count == 12, "分配归属转换为完整桌面移动计划（仅计算）");
+            Check(CreateBoxes().Sum(box => box.Items.Count) == 12, "小框尺寸不限制内容归属数量");
             SetStatus("自动冒烟验证通过 · 演示模式 · 未执行任何真实桌面图标写入。");
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             UpdateLayout();

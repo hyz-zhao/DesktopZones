@@ -69,10 +69,10 @@ public partial class MainWindow
             _positionsApplied = result.Status == ShellDesktopMoveStatus.Applied;
             RefreshAll();
             var backgroundError = "";
-            if (_positionsApplied && _layer is null)
+            if (_positionsApplied && _boxes is null)
             {
                 Layer_Click(this, new RoutedEventArgs());
-                if (_layer is null)
+                if (_boxes is null)
                 {
                     backgroundError = " 分区背景未能显示，请重新开启背景。";
                 }

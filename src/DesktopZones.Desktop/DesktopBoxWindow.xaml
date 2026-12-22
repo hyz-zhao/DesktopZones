@@ -1,0 +1,78 @@
+<Window x:Class="DesktopZones.Desktop.DesktopBoxWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ResizeMode="NoResize" ShowInTaskbar="False" ShowActivated="False" Topmost="False"
+        WindowStartupLocation="Manual" FontFamily="Microsoft YaHei UI" Foreground="#F2F6FF"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <Window.Resources>
+        <Style x:Key="ItemButton" TargetType="Button">
+            <Setter Property="Width" Value="78" />
+            <Setter Property="Height" Value="86" />
+            <Setter Property="Margin" Value="1" />
+            <Setter Property="Padding" Value="4" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="#F2F6FF" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="HoverBorder" CornerRadius="7" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="HoverBorder" Property="Background" Value="#344B6B8D" /></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="HoverBorder" Property="Background" Value="#605376A5" /></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="HoverBorder" Property="Opacity" Value="0.5" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Border x:Name="Frame" Background="#EE142338" BorderBrush="#AF69A9F5" BorderThickness="1" CornerRadius="12" Padding="8,0,8,5">
+        <Grid>
+            <Grid.RowDefinitions><RowDefinition Height="40" /><RowDefinition Height="*" /><RowDefinition Height="22" /></Grid.RowDefinitions>
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="28" /></Grid.ColumnDefinitions>
+                <Thumb x:Name="MoveThumb" Cursor="SizeAll" DragStarted="Move_DragStarted" DragDelta="Gesture_DragDelta" DragCompleted="Gesture_DragCompleted">
+                    <Thumb.Template><ControlTemplate><Border Background="Transparent" /></ControlTemplate></Thumb.Template>
+                </Thumb>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" IsHitTestVisible="False" Margin="4,0,4,0">
+                    <TextBlock x:Name="TitleText" FontWeight="SemiBold" FontSize="13" MaxWidth="200" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="CountText" Foreground="#9EB6D0" FontSize="11" Margin="9,2,0,0" />
+                </StackPanel>
+                <Button Grid.Column="1" Content="⋯" ToolTip="打开管理窗口" Background="Transparent" BorderThickness="0" Foreground="#BFCFE3" FontSize="20" Cursor="Hand" Click="Manage_Click" />
+            </Grid>
+            <ScrollViewer x:Name="Scroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                          CanContentScroll="False" PanningMode="VerticalOnly" Focusable="False">
+                <ItemsControl x:Name="IconItems" HorizontalContentAlignment="Stretch">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Style="{StaticResource ItemButton}" ToolTip="{Binding ToolTip}" IsEnabled="{Binding CanOpen}"
+                                    MouseDoubleClick="Item_MouseDoubleClick" PreviewKeyDown="Item_PreviewKeyDown">
+                                <StackPanel Width="68">
+                                    <Grid Height="38" Margin="0,0,0,5">
+                                        <TextBlock Text="{Binding Fallback}" FontSize="28" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <Image Source="{Binding Image}" Width="36" Height="36" Stretch="Uniform" />
+                                    </Grid>
+                                    <TextBlock Text="{Binding Name}" FontSize="11" TextAlignment="Center" TextWrapping="Wrap"
+                                               TextTrimming="CharacterEllipsis" MaxHeight="32" Foreground="#EDF4FF" />
+                                </StackPanel>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+            <TextBlock x:Name="EmptyText" Grid.Row="1" Text="在管理窗口分配图标后显示在这里" FontSize="11" Foreground="#8FA8C5"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" IsHitTestVisible="False" />
+            <TextBlock Grid.Row="2" Text="双击打开 · 滚轮浏览" FontSize="10" Foreground="#7F9BBA" VerticalAlignment="Center" Margin="4,0,0,0" IsHitTestVisible="False" />
+            <Thumb x:Name="ResizeThumb" Grid.Row="2" Width="20" Height="20" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                   Cursor="SizeNWSE" DragStarted="Resize_DragStarted" DragDelta="Gesture_DragDelta" DragCompleted="Gesture_DragCompleted">
+                <Thumb.Template><ControlTemplate><Border Background="Transparent"><TextBlock Text="◢" FontSize="15" Foreground="#90B4DF" HorizontalAlignment="Right" /></Border></ControlTemplate></Thumb.Template>
+            </Thumb>
+        </Grid>
+    </Border>
+</Window>

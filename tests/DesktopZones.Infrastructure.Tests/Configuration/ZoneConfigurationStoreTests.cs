@@ -7,6 +7,22 @@ namespace DesktopZones.Infrastructure.Tests.Configuration;
 public sealed class ZoneConfigurationStoreTests
 {
     [Fact]
+    public void LegacyLayout_MarkedForCompactUpgrade_OnlyUntilNextSave()
+    {
+        WithPath(path =>
+        {
+            File.WriteAllText(path, "{\"schemaVersion\":1,\"zones\":[]}");
+            var store = new ZoneConfigurationStore();
+            var workspace = store.Load(path, out var legacy);
+            Assert.True(legacy);
+            store.Save(path, workspace);
+            store.Load(path, out var stillLegacy);
+            Assert.False(stillLegacy);
+            Assert.Contains("boxLayoutVersion", File.ReadAllText(path));
+        });
+    }
+
+    [Fact]
     public void SaveLoad_RoundTripsAllZonePropertiesAndOrder_WithUtf8AndBackup()
     {
         WithPath(path =>

@@ -26,7 +26,6 @@ public partial class MainWindow : Window
     private IReadOnlyList<DesktopMonitorInfo> _monitors = [];
     private DesktopSnapshot _snapshot = new(0, 0, 1, new PixelSize(96, 100), null, null, null, [], []);
     private DesktopZoneLayoutPlan? _plan;
-    private DesktopLayerService? _layer;
     private bool _ready;
     private bool _refreshing;
     private bool _dirty;
@@ -65,7 +64,12 @@ public partial class MainWindow : Window
             {
                 try
                 {
-                    _workspace = _store.Load(_configPath);
+                    _workspace = _store.Load(_configPath, out var needsCompactLayout);
+                    if (needsCompactLayout)
+                    {
+                        CompactBoxes();
+                        _dirty = true;
+                    }
                 }
                 catch (Exception exception) when (IsExpected(exception))
                 {
@@ -97,7 +101,7 @@ public partial class MainWindow : Window
 
             SetStatus(_demo
                 ? "演示数据模式：图标为模拟样本，配置与真实桌面模式隔离。"
-                : "已扫描桌面。分配图标后，点击顶部“应用到桌面”，图标才会排进区域。");
+                : "已扫描桌面。分配图标后直接显示在小收纳框中，内容可滚动，双击打开。");
         }
         catch (Exception exception) when (IsExpected(exception))
         {
@@ -114,14 +118,18 @@ public partial class MainWindow : Window
         {
             await RunSmokeTestAsync();
         }
+        else if (!_loadFailed && _monitors.Count > 0 && _workspace.Zones.Count > 0)
+        {
+            Layer_Click(this, new RoutedEventArgs());
+        }
     }
 
     private void CreateInitialZones()
     {
         var monitor = SelectedMonitor!;
-        _workspace.CreateZone("work", "工作与学习", monitor.DeviceName, new NormalizedRect(0.04, 0.06, 0.44, 0.78),
+        _workspace.CreateZone("work", "工作与学习", monitor.DeviceName, DesktopBoxGeometry.DefaultBounds(monitor, 0),
             new DesktopZoneStyle(accentColorArgb: Palette[0]));
-        _workspace.CreateZone("daily", "常用与灵感", monitor.DeviceName, new NormalizedRect(0.52, 0.06, 0.44, 0.78),
+        _workspace.CreateZone("daily", "常用与灵感", monitor.DeviceName, DesktopBoxGeometry.DefaultBounds(monitor, 1),
             new DesktopZoneStyle(accentColorArgb: Palette[1]));
     }
 
@@ -202,15 +210,15 @@ public partial class MainWindow : Window
         RefreshIconRows();
         RefreshPlan();
         UpdateTitle();
-        if (_layer is not null)
+        if (_boxes is not null)
         {
             try
             {
-                _layer.UpdateZones(CreateVisuals());
+                _boxes.UpdateBoxes(CreateBoxes());
             }
             catch (Exception exception) when (IsExpected(exception))
             {
-                SetStatus($"背景更新失败：{exception.Message}", true);
+                SetStatus($"收纳框更新失败：{exception.Message}", true);
             }
         }
     }
@@ -222,13 +230,12 @@ public partial class MainWindow : Window
             _plan = DesktopZoneApplicationPlanner.CreateLayout(_snapshot,
                 _monitors.Select(monitor => new DesktopZoneMonitor(monitor.DeviceName, monitor.Bounds, monitor.WorkArea, monitor.IsPrimary)).ToArray(),
                 _workspace, _coordinates);
-            var text = new List<string>
-            {
-                $"预览 {_plan.Placements.Count} 个图标 · 溢出 {_plan.Overflow.Count} 个 · 对齐系统网格并避让未分组图标。"
-            };
-            text.AddRange(_plan.Zones.Select(zone =>
-                $"{_workspace.GetZone(zone.ZoneId).Title}：{zone.Columns} 列 × {zone.Rows} 行，容量 {zone.Capacity}，已放置 {zone.PlacedCount}，溢出 {zone.OverflowCount}"));
-            text.AddRange(_plan.Diagnostics.Select(diagnostic => diagnostic.Message));
+            var definitions = CreateBoxes();
+            var text = new List<string> { $"{definitions.Length} 个小收纳框 · {definitions.Sum(box => box.Items.Count)} 个入口 · 内容可滚动，不受首屏容量限制。" };
+            text.AddRange(definitions.Select(box => $"{box.Zone.Title}：{box.Items.Count} 项，拖标题移动，拖右下角缩放。"));
+            text.AddRange(definitions.SelectMany(box => box.Items.Where(entry => entry.Problem is not null)
+                .Select(entry => $"{box.Zone.Title}：{entry.Problem}")));
+            text.Add("框内是同一文件的打开入口；原桌面图标保留。无需点击原生排版。");
             text.AddRange(_snapshot.Warnings.Select(warning => "扫描警告：" + warning));
             // 原生图标仍在原处，避免让重叠区域在预览里看起来像可直接应用的安全布局。
             var visible = _plan.Zones.Where(zone => zone.ZoneBounds is not null).ToArray();
@@ -315,6 +322,7 @@ public partial class MainWindow : Window
         {
             throw new InvalidOperationException("区域已锁定。请先取消勾选锁定并更新设置，再修改位置或大小。");
         }
+        bounds = DesktopBoxGeometry.ToNormalized(DesktopBoxGeometry.ClampToWorkArea(bounds.ToPixelRect(monitor.Bounds), monitor), monitor);
 
         var color = ColorBox.SelectedIndex >= 0 ? Palette[ColorBox.SelectedIndex] : zone.Style.AccentColorArgb;
         var style = new DesktopZoneStyle(zone.Style.Theme, color, zone.Style.BackgroundOpacity,
@@ -323,7 +331,7 @@ public partial class MainWindow : Window
             new DesktopZoneLayoutOptions((DesktopZoneLayoutDirection)DirectionBox.SelectedIndex,
                 (DesktopZoneSortMode)SortBox.SelectedIndex, zone.Layout.Padding), zone.IconIdentities, LockBox.IsChecked == true, zone.IsCollapsed);
         Change(() => ReplaceZone(replacement), zone.Id);
-        SetStatus("设置已更新到预览。点击“应用到桌面”更新实际图标位置；保存配置可在下次启动恢复区域。");
+        SetStatus("收纳框设置已更新；超过框高的内容可以滚动。保存配置后，下次启动恢复。");
     });
 
     private void NewZone_Click(object sender, RoutedEventArgs e) => Guard(() =>
@@ -331,7 +339,7 @@ public partial class MainWindow : Window
         var monitor = SelectedMonitor ?? throw new InvalidOperationException("没有可用的显示器。");
         var id = Guid.NewGuid().ToString("N");
         Change(() => _workspace.CreateZone(id, $"新区域 {_workspace.Zones.Count + 1}", monitor.DeviceName,
-            new NormalizedRect(0.15, 0.15, 0.35, 0.5),
+            DesktopBoxGeometry.DefaultBounds(monitor, _workspace.Zones.Count),
             new DesktopZoneStyle(accentColorArgb: Palette[_workspace.Zones.Count % Palette.Length])), id);
         SetStatus("已新建区域。可在预览中拖动或在右侧输入位置和尺寸。");
     });
@@ -368,7 +376,7 @@ public partial class MainWindow : Window
                 _workspace.AssignIcon(zone.Id, row.Identity);
             }
         }, zone.Id);
-        SetStatus($"已将 {rows.Length} 个图标分配到“{zone.Title}”。请点击顶部“应用到桌面”，把图标排进框内。");
+        SetStatus($"已将 {rows.Length} 个入口加入“{zone.Title}”。在桌面收纳框中滚动浏览、双击打开；原文件位置保持不变。");
     });
 
     private void Unassign_Click(object sender, RoutedEventArgs e) => Guard(() =>
@@ -458,30 +466,33 @@ public partial class MainWindow : Window
         _store.Save(_configPath, _workspace);
         _dirty = false;
         UpdateTitle();
-        SetStatus("区域与归属已保存。重新打开会恢复配置，但不会自动显示背景或移动图标。");
+        SetStatus("收纳框和图标归属已保存，重新打开会恢复小框；原桌面图标位置保持不变。");
     }
 
     private void Layer_Click(object sender, RoutedEventArgs e) => Guard(() =>
     {
-        if (_layer is not null)
+        if (_boxes is not null)
         {
             StopLayer();
-            SetStatus("已隐藏桌面分区背景。需要恢复图标位置时，请点击“恢复原位置”。");
+            SetStatus("已隐藏桌面收纳框，配置和文件均保留。");
             return;
         }
 
-        var service = new DesktopLayerService();
+        var service = new DesktopBoxService();
         try
         {
-            service.Start(CreateVisuals());
+            service.BoundsCommitted += Box_BoundsCommitted;
+            service.ItemInvoked += Box_ItemInvoked;
+            service.ManageRequested += Box_ManageRequested;
+            service.Start(CreateBoxes());
             if (!service.IsAttached)
             {
                 throw new InvalidOperationException(service.LastError ?? "未能挂载桌面浮层。");
             }
 
-            _layer = service;
-            LayerButton.Content = "隐藏桌面分区背景";
-            SetStatus("已显示分区背景。分配图标后请点击“应用到桌面”，再最小化查看。");
+            _boxes = service;
+            LayerButton.Content = "隐藏桌面收纳框";
+            SetStatus("桌面收纳框已显示：滚轮浏览全部入口，双击打开；拖标题移动，拖右下角调整大小。");
         }
         catch
         {
@@ -502,9 +513,9 @@ public partial class MainWindow : Window
 
     private void StopLayer()
     {
-        _layer?.Dispose();
-        _layer = null;
-        LayerButton.Content = "显示桌面分区背景";
+        _boxes?.Dispose();
+        _boxes = null;
+        LayerButton.Content = "显示桌面收纳框";
     }
 
     private void ZoneList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -538,12 +549,13 @@ public partial class MainWindow : Window
 
     private void UpdateTitle()
     {
-        Title = $"DesktopZones · {(_demo ? "演示数据" : "桌面整理测试版")} 0.2.0{(_dirty ? " · 未保存" : "")}";
+        Title = $"DesktopZones · {(_demo ? "演示数据" : "滚动收纳框测试版")} 0.3.0{(_dirty ? " · 未保存" : "")}";
         ConfigPathText.Text = (_loadFailed ? "配置异常，已禁止覆盖保存 | " : "配置：") + _configPath;
         UndoButton.IsEnabled = _undo.Count > 0;
         SaveButton.IsEnabled = !_loadFailed;
         ApplyDesktopButton.IsEnabled = !_demo && !_smoke && !_loadFailed;
         RestoreDesktopButton.IsEnabled = !_demo && !_smoke && File.Exists(RecoveryPath);
+        RestoreDesktopButton.Visibility = File.Exists(RecoveryPath) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void Window_Closing(object? sender, CancelEventArgs e)

@@ -13,7 +13,7 @@ public partial class App : Application
     {
         DesktopDpiAwareness.TryEnablePerMonitorV2();
         base.OnStartup(e);
-        var smoke = e.Args.Contains("--smoke-test") || e.Args.Contains("--smoke-read-only");
+        var smoke = e.Args.Contains("--smoke-test") || e.Args.Contains("--smoke-read-only") || e.Args.Contains("--smoke-boxes");
         if (!smoke)
         {
             _instanceMutex = new Mutex(true, @"Local\DesktopZones.Preview.0.1", out _ownsMutex);
@@ -25,7 +25,7 @@ public partial class App : Application
             }
         }
 
-        MainWindow = new MainWindow(e.Args.Contains("--demo") || e.Args.Contains("--smoke-test"), smoke);
+        MainWindow = new MainWindow(e.Args.Contains("--demo") || e.Args.Contains("--smoke-test") || e.Args.Contains("--smoke-boxes"), smoke);
         MainWindow.Show();
     }
 

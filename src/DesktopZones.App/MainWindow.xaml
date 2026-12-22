@@ -1,7 +1,7 @@
 <Window x:Class="DesktopZones.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="DesktopZones · 桌面整理测试版 0.2.0" Width="1380" Height="960"
+        Title="DesktopZones · 滚动收纳框测试版 0.3.0" Width="1380" Height="960"
         MinWidth="1120" MinHeight="720" WindowStartupLocation="CenterScreen"
         Background="#F2F5F9" FontFamily="Microsoft YaHei UI" Foreground="#192B42"
         Loaded="Window_Loaded" Closing="Window_Closing" Closed="Window_Closed">
@@ -37,7 +37,7 @@
                     <TextBlock Text="给每一份日常，留一个清晰的位置。" Foreground="#AFC2D7" Margin="0,5,0,0" />
                 </StackPanel>
                 <Border Background="#203F4D" CornerRadius="6" Padding="12,8" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <TextBlock Text="整理测试版 0.2.0  ·  应用后排进区域，可恢复原位置" Foreground="#93E1C7" FontWeight="SemiBold" />
+                    <TextBlock Text="收纳框 0.3.0  ·  小框可缩放，内容可滚动" Foreground="#93E1C7" FontWeight="SemiBold" />
                 </Border>
             </Grid>
         </Border>
@@ -57,9 +57,11 @@
                 <Button Content="新建区域" Click="NewZone_Click" />
                 <Button x:Name="UndoButton" Content="撤销编辑" Click="Undo_Click" />
                 <Button x:Name="SaveButton" Content="保存配置" Background="#D9F2E9" BorderBrush="#B2DECE" Click="Save_Click" />
-                <Button x:Name="ApplyDesktopButton" Content="应用到桌面" Background="#CDE3FF" BorderBrush="#91B7E8" Click="ApplyDesktop_Click" />
-                <Button x:Name="RestoreDesktopButton" Content="恢复原位置" Click="RestoreDesktop_Click" />
-                <Button x:Name="LayerButton" Content="显示桌面分区背景" ToolTip="兼容模式：淡色标记位于桌面图标上方，鼠标穿透，非全局置顶。请最小化后查看。" Click="Layer_Click" />
+                <Button x:Name="ApplyDesktopButton" Content="原生排列（无滚动）" Visibility="Collapsed" Click="ApplyDesktop_Click" />
+                <Button x:Name="RestoreDesktopButton" Content="恢复旧版图标位置" Click="RestoreDesktop_Click" />
+                <Button Content="缩为小框" Click="Compact_Click" />
+                <Button x:Name="LayerButton" Content="显示桌面收纳框" Background="#CDE3FF" BorderBrush="#91B7E8"
+                        ToolTip="桌面小框内可滚动、双击打开；拖标题移动，拖右下角缩放。原桌面图标保留。" Click="Layer_Click" />
                 <TextBlock x:Name="SummaryText" VerticalAlignment="Center" Foreground="#60738B" Margin="8,0,0,0" />
             </WrapPanel>
             <Grid Grid.Row="1">
@@ -78,8 +80,8 @@
                         </StackPanel>
                         <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
                             <TextBlock Text="测试流程" FontWeight="SemiBold" Margin="0,0,0,7" />
-                            <TextBlock Text="1  新建 / 选择区域&#x0a;2  分配下方桌面图标&#x0a;3  点击「应用到桌面」&#x0a;4  最小化查看效果" Foreground="#60738B" LineHeight="24" />
-                            <TextBlock Text="关闭窗口即退出，桌面背景随之移除。尚无托盘常驻。" TextWrapping="Wrap" Style="{StaticResource SmallLabel}" Margin="0,16,0,0" />
+                            <TextBlock Text="1  新建 / 选择收纳框&#x0a;2  分配下方桌面图标&#x0a;3  最小化查看小框&#x0a;4  滚动浏览，双击打开" Foreground="#60738B" LineHeight="24" />
+                            <TextBlock Text="框内是文件的打开入口，原桌面图标保留。关闭管理窗口会退出收纳框。" TextWrapping="Wrap" Style="{StaticResource SmallLabel}" Margin="0,16,0,0" />
                         </StackPanel>
                         <ListBox x:Name="ZoneList" BorderThickness="0" Background="Transparent" SelectionChanged="ZoneList_SelectionChanged"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -108,7 +110,7 @@
                                 <ComboBox x:Name="PreviewMonitor" Width="190" HorizontalAlignment="Right" Margin="0"
                                           DisplayMemberPath="DeviceName" SelectionChanged="PreviewMonitor_SelectionChanged" />
                             </Grid>
-                            <TextBlock DockPanel.Dock="Bottom" Text="拖动移动 · 右下角缩放 · 编辑只更新预览，点击「应用到桌面」后真实图标排进框内"
+                            <TextBlock DockPanel.Dock="Bottom" Text="这里显示首屏示意；桌面收纳框可滚动浏览全部内容，拖标题移动、拖右下角缩放"
                                        Style="{StaticResource SmallLabel}" TextWrapping="Wrap" Margin="0,8,0,0" />
                             <Border Background="#152C46" CornerRadius="6" ClipToBounds="True">
                                 <Viewbox Stretch="Uniform" Margin="8">
@@ -166,8 +168,8 @@
                                 <StackPanel Margin="0,0,5,0"><TextBlock Text="宽度 %" Style="{StaticResource SmallLabel}" /><TextBox x:Name="ZoneWidth" /></StackPanel>
                                 <StackPanel Margin="5,0,0,0"><TextBlock Text="高度 %" Style="{StaticResource SmallLabel}" /><TextBox x:Name="ZoneHeight" /></StackPanel>
                             </UniformGrid>
-                            <TextBlock Text="排列方向" Style="{StaticResource SmallLabel}" />
-                            <ComboBox x:Name="DirectionBox"><ComboBoxItem Content="按行排列" /><ComboBoxItem Content="按列排列" /></ComboBox>
+                            <TextBlock Text="排列方向" Visibility="Collapsed" Style="{StaticResource SmallLabel}" />
+                            <ComboBox x:Name="DirectionBox" Visibility="Collapsed"><ComboBoxItem Content="按行排列" /><ComboBoxItem Content="按列排列" /></ComboBox>
                             <TextBlock Text="图标排序" Style="{StaticResource SmallLabel}" />
                             <ComboBox x:Name="SortBox"><ComboBoxItem Content="手动顺序" /><ComboBoxItem Content="名称" /><ComboBoxItem Content="类型" /></ComboBox>
                             <TextBlock Text="主题色" Style="{StaticResource SmallLabel}" />
@@ -175,7 +177,7 @@
                             <CheckBox x:Name="LockBox" Content="锁定区域位置和大小" Margin="0,7,0,14" />
                             <Button Content="更新预览中的设置" Click="Apply_Click" Background="#D9F2E9" Margin="0,0,0,9" />
                             <Button Content="删除选中区域" Click="Delete_Click" Margin="0,0,0,14" />
-                            <TextBlock Text="这里的修改只影响预览和分区背景。更改后请点击顶部「保存配置」。" TextWrapping="Wrap" Style="{StaticResource SmallLabel}" />
+                            <TextBlock Text="修改会同步到桌面收纳框。可见范围以外的图标通过滚动查看，无需扩大框。" TextWrapping="Wrap" Style="{StaticResource SmallLabel}" />
                         </StackPanel>
                     </ScrollViewer>
                 </Border>
