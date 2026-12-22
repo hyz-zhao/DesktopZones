@@ -19,6 +19,7 @@ public partial class MainWindow
         Directory.CreateDirectory(output);
         try
         {
+            Check(!ApplyDesktopButton.IsEnabled && !RestoreDesktopButton.IsEnabled, "自动冒烟禁止真实位置写入入口");
             if (!_demo)
             {
                 Check(_snapshot.DesktopWindowHandle != 0 && _snapshot.Icons.Count > 0, "真实桌面只读扫描");
@@ -107,6 +108,8 @@ public partial class MainWindow
 
             _dirty = false;
             RefreshAll("work");
+            var desktopPlan = DesktopZoneApplicationPlanner.CreateMovePlan(_snapshot, _plan!, _coordinates);
+            Check(desktopPlan.Moves.Count == 12, "分配归属转换为完整桌面移动计划（仅计算）");
             SetStatus("自动冒烟验证通过 · 演示模式 · 未执行任何真实桌面图标写入。");
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             UpdateLayout();

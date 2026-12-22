@@ -80,6 +80,7 @@ public partial class MainWindow : Window
             }
 
             _snapshot = _demo ? CreateDemoSnapshot() : await ReadSnapshotAsync();
+            _coordinates = _demo ? default : DesktopIconCoordinateReader.Read();
             if (_closed)
             {
                 return;
@@ -96,7 +97,7 @@ public partial class MainWindow : Window
 
             SetStatus(_demo
                 ? "演示数据模式：图标为模拟样本，配置与真实桌面模式隔离。"
-                : "已只读扫描桌面。选择图标并分配到区域；实际桌面图标位置不会改变。");
+                : "已扫描桌面。分配图标后，点击顶部“应用到桌面”，图标才会排进区域。");
         }
         catch (Exception exception) when (IsExpected(exception))
         {
@@ -161,6 +162,7 @@ public partial class MainWindow : Window
             var selectedMonitorId = SelectedMonitor?.DeviceName;
             _monitors = monitors;
             _snapshot = snapshot;
+            _coordinates = _demo ? default : DesktopIconCoordinateReader.Read();
             _refreshing = true;
             PreviewMonitor.ItemsSource = monitors;
             ZoneMonitor.ItemsSource = monitors;
@@ -217,12 +219,12 @@ public partial class MainWindow : Window
     {
         try
         {
-            _plan = DesktopZoneLayoutEngine.CreatePlan(_snapshot,
+            _plan = DesktopZoneApplicationPlanner.CreateLayout(_snapshot,
                 _monitors.Select(monitor => new DesktopZoneMonitor(monitor.DeviceName, monitor.Bounds, monitor.WorkArea, monitor.IsPrimary)).ToArray(),
-                _workspace);
+                _workspace, _coordinates);
             var text = new List<string>
             {
-                $"预览 {_plan.Placements.Count} 个图标 · 溢出 {_plan.Overflow.Count} 个 · 真实桌面未修改。"
+                $"预览 {_plan.Placements.Count} 个图标 · 溢出 {_plan.Overflow.Count} 个 · 对齐系统网格并避让未分组图标。"
             };
             text.AddRange(_plan.Zones.Select(zone =>
                 $"{_workspace.GetZone(zone.ZoneId).Title}：{zone.Columns} 列 × {zone.Rows} 行，容量 {zone.Capacity}，已放置 {zone.PlacedCount}，溢出 {zone.OverflowCount}"));
@@ -321,7 +323,7 @@ public partial class MainWindow : Window
             new DesktopZoneLayoutOptions((DesktopZoneLayoutDirection)DirectionBox.SelectedIndex,
                 (DesktopZoneSortMode)SortBox.SelectedIndex, zone.Layout.Padding), zone.IconIdentities, LockBox.IsChecked == true, zone.IsCollapsed);
         Change(() => ReplaceZone(replacement), zone.Id);
-        SetStatus("设置已更新到预览。请保存配置；真实桌面图标未修改。");
+        SetStatus("设置已更新到预览。点击“应用到桌面”更新实际图标位置；保存配置可在下次启动恢复区域。");
     });
 
     private void NewZone_Click(object sender, RoutedEventArgs e) => Guard(() =>
@@ -366,7 +368,7 @@ public partial class MainWindow : Window
                 _workspace.AssignIcon(zone.Id, row.Identity);
             }
         }, zone.Id);
-        SetStatus($"已将 {rows.Length} 个图标分配到“{zone.Title}”。仅更新预览，真实图标未移动。");
+        SetStatus($"已将 {rows.Length} 个图标分配到“{zone.Title}”。请点击顶部“应用到桌面”，把图标排进框内。");
     });
 
     private void Unassign_Click(object sender, RoutedEventArgs e) => Guard(() =>
@@ -441,7 +443,7 @@ public partial class MainWindow : Window
         _workspace = new DesktopZoneWorkspace(_undo.Pop());
         _dirty = true;
         RefreshAll();
-        SetStatus("已撤销上一次区域编辑。保存后生效于下次启动；真实桌面未修改。");
+        SetStatus("已撤销区域编辑。若要撤销真实图标位置，请点击“恢复原位置”。");
     });
 
     private void Save_Click(object sender, RoutedEventArgs e) => Guard(SaveConfiguration);
@@ -464,7 +466,7 @@ public partial class MainWindow : Window
         if (_layer is not null)
         {
             StopLayer();
-            SetStatus("已隐藏桌面分区背景，真实图标位置从未改变。");
+            SetStatus("已隐藏桌面分区背景。需要恢复图标位置时，请点击“恢复原位置”。");
             return;
         }
 
@@ -479,7 +481,7 @@ public partial class MainWindow : Window
 
             _layer = service;
             LayerButton.Content = "隐藏桌面分区背景";
-            SetStatus("已启用兼容标记层（鼠标穿透、非置顶）。请最小化查看桌面；图标仍在原位置，关闭程序会隐藏标记。");
+            SetStatus("已显示分区背景。分配图标后请点击“应用到桌面”，再最小化查看。");
         }
         catch
         {
@@ -536,14 +538,23 @@ public partial class MainWindow : Window
 
     private void UpdateTitle()
     {
-        Title = $"DesktopZones · {(_demo ? "演示数据" : "安全预览测试版")} 0.1.1{(_dirty ? " · 未保存" : "")}";
+        Title = $"DesktopZones · {(_demo ? "演示数据" : "桌面整理测试版")} 0.2.0{(_dirty ? " · 未保存" : "")}";
         ConfigPathText.Text = (_loadFailed ? "配置异常，已禁止覆盖保存 | " : "配置：") + _configPath;
         UndoButton.IsEnabled = _undo.Count > 0;
         SaveButton.IsEnabled = !_loadFailed;
+        ApplyDesktopButton.IsEnabled = !_demo && !_smoke && !_loadFailed;
+        RestoreDesktopButton.IsEnabled = !_demo && !_smoke && File.Exists(RecoveryPath);
     }
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
+        if (_desktopBusy)
+        {
+            e.Cancel = true;
+            SetStatus("正在保存和校验图标位置，请等待操作完成后关闭。");
+            return;
+        }
+
         CancelDrag();
         if (!_dirty || _smoke || _loadFailed)
         {
@@ -595,7 +606,8 @@ public partial class MainWindow : Window
 
     private static bool IsExpected(Exception exception) => exception is ArgumentException or InvalidOperationException
         or IOException or UnauthorizedAccessException or Win32Exception or DesktopZoneException or DesktopZoneLayoutException
-        or DesktopLayerException or ShellDesktopException or System.Runtime.InteropServices.COMException or OverflowException;
+        or DesktopLayerException or ShellDesktopException or DesktopIconMovePlanException
+        or System.Runtime.InteropServices.COMException or OverflowException;
 
     private void SetStatus(string message, bool error = false)
     {

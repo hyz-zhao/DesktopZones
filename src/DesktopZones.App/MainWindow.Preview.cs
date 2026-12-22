@@ -214,7 +214,7 @@ public partial class MainWindow
         }
 
         RefreshAll(original.Id);
-        SetStatus("区域预览已更新，可保存配置。真实桌面图标未移动。");
+        SetStatus("区域预览已更新。点击“应用到桌面”更新实际图标位置。");
     }
 
     private void PreviewCanvas_LostMouseCapture(object sender, MouseEventArgs e) => CancelDrag();

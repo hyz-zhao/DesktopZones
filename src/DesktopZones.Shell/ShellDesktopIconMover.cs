@@ -14,6 +14,10 @@ public sealed class ShellDesktopIconMover
     {
         ArgumentNullException.ThrowIfNull(plan);
         options ??= new ShellDesktopMoveOptions();
+        if (options.AllowWrite && options.SnapshotBeforeWrite is null)
+        {
+            throw new ArgumentException("执行真实图标位置写入前必须提供原位置快照保存回调。", nameof(options));
+        }
 
         if (plan.Moves is null || plan.Moves.Count == 0)
         {
