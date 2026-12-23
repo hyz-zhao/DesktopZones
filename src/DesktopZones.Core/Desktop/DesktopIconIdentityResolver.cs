@@ -11,7 +11,7 @@ public static class DesktopIconIdentityResolver
 
         if (!string.IsNullOrWhiteSpace(icon.FileSystemPath))
         {
-            return $"path:{NormalizePath(icon.FileSystemPath)}";
+            return ResolveFileSystemPath(icon.FileSystemPath);
         }
 
         if (!string.IsNullOrWhiteSpace(icon.ParsingName))
@@ -26,6 +26,8 @@ public static class DesktopIconIdentityResolver
 
         return $"display:{icon.DisplayName.Trim()}";
     }
+
+    internal static string ResolveFileSystemPath(string path) => $"path:{NormalizePath(path)}";
 
     private static string NormalizePath(string path)
     {

@@ -18,7 +18,9 @@ public sealed class DesktopBoxService : IDisposable
         && _windows.Values.All(window => window.IsVisible);
     public string? LastError { get; private set; }
     public event EventHandler<DesktopBoxBoundsChangedEventArgs>? BoundsCommitted;
+    public event EventHandler<DesktopBoxFilesDroppedEventArgs>? FilesDropped;
     public event Action<string, DesktopBoxEntry>? ItemInvoked;
+    public event Action<string, DesktopBoxEntry>? ItemRemovalRequested;
     public event Action<string>? ManageRequested;
 
     public DesktopBoxService()
@@ -79,7 +81,9 @@ public sealed class DesktopBoxService : IDisposable
                 {
                     window = new DesktopBoxWindow(current, _icons);
                     window.BoundsCommitted += (_, args) => BoundsCommitted?.Invoke(this, args);
+                    window.FilesDropped += (_, args) => FilesDropped?.Invoke(this, args);
                     window.ItemInvoked += (zoneId, entry) => ItemInvoked?.Invoke(zoneId, entry);
+                    window.ItemRemovalRequested += (zoneId, entry) => ItemRemovalRequested?.Invoke(zoneId, entry);
                     window.ManageRequested += zoneId => ManageRequested?.Invoke(zoneId);
                     _windows.Add(definition.Zone.Id, window);
                 }
@@ -96,6 +100,12 @@ public sealed class DesktopBoxService : IDisposable
             LastError = exception.Message;
             foreach (var window in _windows.Values) window.Hide();
         }
+    }
+
+    public void ShowFeedback(string zoneId, string label, string detail, bool error = false)
+    {
+        EnsureUsable();
+        if (_windows.TryGetValue(zoneId, out var window)) window.ShowFeedback(label, detail, error);
     }
 
     public void Dispose()

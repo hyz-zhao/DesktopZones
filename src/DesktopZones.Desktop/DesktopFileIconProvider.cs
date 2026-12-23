@@ -8,11 +8,11 @@ using DesktopZones.Core.Desktop;
 namespace DesktopZones.Desktop;
 
 /// <summary>只读取 Shell 图标，复制位图后立即释放 HICON；不打开文件内容。</summary>
-internal sealed class DesktopFileIconProvider
+public sealed class DesktopFileIconProvider
 {
     private readonly Dictionary<string, ImageSource?> _cache = new(StringComparer.OrdinalIgnoreCase);
 
-    internal ImageSource? Get(DesktopIcon? icon)
+    public ImageSource? Get(DesktopIcon? icon)
     {
         var path = icon?.FileSystemPath;
         if (string.IsNullOrWhiteSpace(path))

@@ -21,11 +21,12 @@ public partial class MainWindow : Window
     private readonly bool _smoke;
     private readonly string _configPath;
     private readonly ZoneConfigurationStore _store = new();
-    private readonly Stack<DesktopZone[]> _undo = new();
+    private readonly Stack<UndoEntry> _undo = new();
     private DesktopZoneWorkspace _workspace = new();
     private IReadOnlyList<DesktopMonitorInfo> _monitors = [];
     private DesktopSnapshot _snapshot = new(0, 0, 1, new PixelSize(96, 100), null, null, null, [], []);
     private DesktopZoneLayoutPlan? _plan;
+    private bool _initializationStarted;
     private bool _ready;
     private bool _refreshing;
     private bool _dirty;
@@ -37,7 +38,8 @@ public partial class MainWindow : Window
         _demo = demo;
         _smoke = smoke;
         _configPath = smoke
-            ? Path.Combine(AppContext.BaseDirectory, "smoke-output", "zones.json")
+            ? Path.Combine(AppContext.BaseDirectory, "smoke-output",
+                Environment.GetCommandLineArgs().Contains("--smoke-resident") ? "resident-zones.json" : "zones.json")
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "DesktopZones", demo ? "demo-zones.json" : "zones.json");
         InitializeComponent();
@@ -48,6 +50,8 @@ public partial class MainWindow : Window
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        if (_initializationStarted) return;
+        _initializationStarted = true;
         IsEnabled = false;
         try
         {
@@ -83,12 +87,13 @@ public partial class MainWindow : Window
                 _dirty = true;
             }
 
-            _snapshot = _demo ? CreateDemoSnapshot() : await ReadSnapshotAsync();
-            _coordinates = _demo ? default : DesktopIconCoordinateReader.Read();
+            var snapshot = _demo ? CreateDemoSnapshot() : await ReadSnapshotAsync();
             if (_closed)
             {
                 return;
             }
+            _snapshot = snapshot;
+            _coordinates = _demo ? default : DesktopIconCoordinateReader.Read();
 
             if (_demo && (!File.Exists(_configPath) || _smoke))
             {
@@ -109,18 +114,26 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _ready = true;
-            IsEnabled = true;
-            RefreshAll();
+            if (!_closed)
+            {
+                _ready = true;
+                IsEnabled = true;
+                RefreshAll();
+            }
         }
 
+        if (_closed) return;
         if (_smoke)
         {
             await RunSmokeTestAsync();
         }
-        else if (!_loadFailed && _monitors.Count > 0 && _workspace.Zones.Count > 0)
+        else
         {
-            Layer_Click(this, new RoutedEventArgs());
+            if (!_loadFailed && _monitors.Count > 0 && _workspace.Zones.Count > 0)
+            {
+                Guard(ToggleBoxes);
+            }
+            StartTray();
         }
     }
 
@@ -275,18 +288,19 @@ public partial class MainWindow : Window
         {
             var identity = DesktopIconIdentityResolver.Resolve(icon);
             var ownerId = _workspace.FindZoneIdForIcon(identity);
-            return new IconRow(identity, icon.DisplayName, KindLabel(icon.Kind),
+            return new IconRow(identity, icon.DisplayName, DesktopIconLabels.Kind(icon.Kind),
                 counts[identity] > 1 ? "身份重复，跳过" : ownerId is null ? "未分组" : _workspace.GetZone(ownerId).Title,
                 ownerId, counts[identity] == 1);
         }).Where(row => row.Name.Contains(search, StringComparison.OrdinalIgnoreCase)
             && (OnlyUngrouped.IsChecked != true || row.ZoneId is null)).ToArray();
         IconGrid.ItemsSource = rows;
-        SummaryText.Text = $"{(_demo ? "演示" : "只读")} · {_snapshot.Icons.Count} 个图标 · {_workspace.Zones.Count} 个区域";
+        SummaryText.Text = $"{(_demo ? "演示数据" : "桌面扫描")} · {_snapshot.Icons.Count} 个图标 · {_workspace.Zones.Count} 个区域";
     }
 
     private void LoadEditor()
     {
         var zone = SelectedZone;
+        LoadZoneContents(zone);
         EditorPanel.IsEnabled = zone is not null;
         if (zone is null)
         {
@@ -431,7 +445,7 @@ public partial class MainWindow : Window
             throw;
         }
 
-        _undo.Push(before);
+        _undo.Push(new UndoEntry(before, AutoSaved: false));
         _dirty = true;
         RefreshAll(selectedId);
     }
@@ -443,33 +457,44 @@ public partial class MainWindow : Window
 
     private void Undo_Click(object sender, RoutedEventArgs e) => Guard(() =>
     {
-        if (_undo.Count == 0)
+        CancelDrag();
+        if (!_undo.TryPeek(out var edit))
         {
             return;
         }
 
-        _workspace = new DesktopZoneWorkspace(_undo.Pop());
-        _dirty = true;
+        var previous = new DesktopZoneWorkspace(edit.Zones);
+        if (edit.AutoSaved) WriteConfiguration(previous);
+        _undo.Pop();
+        _workspace = previous;
+        _dirty = !edit.AutoSaved;
         RefreshAll();
-        SetStatus("已撤销区域编辑。若要撤销真实图标位置，请点击“恢复原位置”。");
+        SetStatus(edit.AutoSaved ? "已撤销并保存。原桌面图标和文件不变。" : "已撤销区域编辑。点击「保存配置」可保留这次撤销。");
     });
 
     private void Save_Click(object sender, RoutedEventArgs e) => Guard(SaveConfiguration);
 
     private void SaveConfiguration()
     {
-        if (_loadFailed)
-        {
-            throw new InvalidOperationException("原配置加载失败，为保护原文件，本次禁止覆盖保存。");
-        }
-
-        _store.Save(_configPath, _workspace);
+        WriteConfiguration(_workspace);
         _dirty = false;
         UpdateTitle();
         SetStatus("收纳框和图标归属已保存，重新打开会恢复小框；原桌面图标位置保持不变。");
     }
 
-    private void Layer_Click(object sender, RoutedEventArgs e) => Guard(() =>
+    private void WriteConfiguration(DesktopZoneWorkspace workspace)
+    {
+        if (_loadFailed)
+        {
+            throw new InvalidOperationException("原配置加载失败，为保护原文件，本次禁止覆盖保存。");
+        }
+
+        _store.Save(_configPath, workspace);
+    }
+
+    private void Layer_Click(object sender, RoutedEventArgs e) => Guard(ToggleBoxes);
+
+    private void ToggleBoxes()
     {
         if (_boxes is not null)
         {
@@ -482,8 +507,10 @@ public partial class MainWindow : Window
         try
         {
             service.BoundsCommitted += Box_BoundsCommitted;
+            service.FilesDropped += Box_FilesDropped;
             service.ItemInvoked += Box_ItemInvoked;
-            service.ManageRequested += Box_ManageRequested;
+            service.ItemRemovalRequested += Box_ItemRemovalRequested;
+            service.ManageRequested += ShowManager;
             service.Start(CreateBoxes());
             if (!service.IsAttached)
             {
@@ -492,14 +519,14 @@ public partial class MainWindow : Window
 
             _boxes = service;
             LayerButton.Content = "隐藏桌面收纳框";
-            SetStatus("桌面收纳框已显示：滚轮浏览全部入口，双击打开；拖标题移动，拖右下角调整大小。");
+            SetStatus("桌面收纳框已显示：拖入桌面图标后自动保存；滚轮浏览，双击打开入口。");
         }
         catch
         {
             service.Dispose();
             throw;
         }
-    });
+    }
 
     private DesktopZoneVisual[] CreateVisuals()
     {
@@ -549,7 +576,7 @@ public partial class MainWindow : Window
 
     private void UpdateTitle()
     {
-        Title = $"DesktopZones · {(_demo ? "演示数据" : "滚动收纳框测试版")} 0.3.0{(_dirty ? " · 未保存" : "")}";
+        Title = $"DesktopZones · {(_demo ? "演示数据" : "桌面收纳测试版")} 0.4.1{(_dirty ? " · 未保存" : "")}";
         ConfigPathText.Text = (_loadFailed ? "配置异常，已禁止覆盖保存 | " : "配置：") + _configPath;
         UndoButton.IsEnabled = _undo.Count > 0;
         SaveButton.IsEnabled = !_loadFailed;
@@ -560,6 +587,7 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
+        if (Application.Current is App { IsEndingSession: true }) return;
         if (_desktopBusy)
         {
             e.Cancel = true;
@@ -568,6 +596,12 @@ public partial class MainWindow : Window
         }
 
         CancelDrag();
+        if (_tray is not null && !_exitRequested)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
         if (!_dirty || _smoke || _loadFailed)
         {
             return;
@@ -596,6 +630,8 @@ public partial class MainWindow : Window
     private void Window_Closed(object? sender, EventArgs e)
     {
         _closed = true;
+        _tray?.Dispose();
+        _tray = null;
         StopLayer();
     }
 
@@ -653,15 +689,6 @@ public partial class MainWindow : Window
     private static Color AccentColor(DesktopZone zone) => Color.FromRgb(
         (byte)(zone.Style.AccentColorArgb >> 16), (byte)(zone.Style.AccentColorArgb >> 8), (byte)zone.Style.AccentColorArgb);
 
-    private static string KindLabel(DesktopIconKind kind) => kind switch
-    {
-        DesktopIconKind.Shortcut => "快捷方式",
-        DesktopIconKind.Folder => "文件夹",
-        DesktopIconKind.File => "文件",
-        DesktopIconKind.System => "系统",
-        _ => "其他",
-    };
-
     private static DesktopSnapshot CreateDemoSnapshot()
     {
         string[] names = ["项目资料", "需求文档", "开发工具", "设计素材", "会议笔记", "浏览器", "灵感收藏", "待办清单", "音乐", "截图", "本周计划", "阅读列表"];
@@ -672,4 +699,5 @@ public partial class MainWindow : Window
 
     private sealed record ZoneRow(DesktopZone Zone, string Title, string Detail);
     private sealed record IconRow(string Identity, string Name, string Kind, string Zone, string? ZoneId, bool IsUnique);
+    private sealed record UndoEntry(DesktopZone[] Zones, bool AutoSaved);
 }

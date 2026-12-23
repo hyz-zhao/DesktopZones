@@ -37,6 +37,7 @@ public partial class DesktopBoxWindow : Window
     internal bool IsServiceClosing { get; set; }
     public event EventHandler<DesktopBoxBoundsChangedEventArgs>? BoundsCommitted;
     public event Action<string, DesktopBoxEntry>? ItemInvoked;
+    public event Action<string, DesktopBoxEntry>? ItemRemovalRequested;
     public event Action<string>? ManageRequested;
 
     internal DesktopBoxWindow(DesktopBoxDefinition definition, DesktopFileIconProvider iconProvider)
@@ -214,10 +215,21 @@ public partial class DesktopBoxWindow : Window
         if (entry.CanOpen) ItemInvoked?.Invoke(Definition.Zone.Id, entry);
     }
 
+    private void Item_Open_Click(object sender, RoutedEventArgs e)
+    {
+        if (((MenuItem)sender).DataContext is BoxItemView item) InvokeItem(item.Entry);
+    }
+
+    private void Item_Remove_Click(object sender, RoutedEventArgs e)
+    {
+        if (((MenuItem)sender).DataContext is BoxItemView item) ItemRemovalRequested?.Invoke(Definition.Zone.Id, item.Entry);
+    }
+
     public void ScrollToEnd() => Scroller.ScrollToEnd();
 
     protected override void OnClosed(EventArgs e)
     {
+        _feedbackTimer?.Stop();
         _handle = IntPtr.Zero;
         base.OnClosed(e);
     }

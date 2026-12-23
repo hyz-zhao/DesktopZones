@@ -1,0 +1,120 @@
+<Window x:Class="DesktopZones.App.IconPickerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:desktop="clr-namespace:DesktopZones.Core.Desktop;assembly=DesktopZones.Core"
+        Title="添加桌面图标 · DesktopZones" Width="850" Height="660" MinWidth="660" MinHeight="470"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="CanResizeWithGrip"
+        Background="#F2F5F9" Foreground="#192B42" FontFamily="Microsoft YaHei UI" FontSize="13"
+        Language="zh-CN" FocusManager.FocusedElement="{Binding ElementName=SearchInput}">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="Padding" Value="13,5" />
+            <Setter Property="Background" Value="White" />
+            <Setter Property="BorderBrush" Value="#D6DFE9" />
+            <Setter Property="Foreground" Value="#213952" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+    </Window.Resources>
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="#13263D" Padding="22,17">
+            <StackPanel>
+                <TextBlock Text="添加桌面图标" Foreground="White" FontSize="22" FontWeight="SemiBold" />
+                <TextBlock x:Name="TargetText" Foreground="#AEDCCE" Margin="0,6,0,0" TextTrimming="CharacterEllipsis"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+            </StackPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" Padding="20,12" Background="White" BorderBrush="#DDE5ED" BorderThickness="0,1,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                    <TextBlock x:Name="SelectionText" FontWeight="SemiBold" />
+                    <TextBlock x:Name="TransferText" Foreground="#516880" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+                    <TextBlock x:Name="ErrorText" Foreground="#9B3623" Margin="0,6,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="ClearSelectionButton" Content="清空勾选" Click="ClearSelection_Click" Margin="0,0,8,0" />
+                    <Button Content="取消" IsCancel="True" Margin="0,0,8,0" />
+                    <Button x:Name="ConfirmButton" Content="添加到此区域" MinWidth="118" IsDefault="True" Click="Confirm_Click"
+                            FontWeight="SemiBold" Background="#CDE3FF" BorderBrush="#91B7E8" />
+                </StackPanel>
+            </Grid>
+        </Border>
+        <Grid Margin="20,15">
+            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="135" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <Grid Margin="0,0,10,0">
+                    <TextBox x:Name="SearchInput" Padding="10,5" MinHeight="36" VerticalContentAlignment="Center" BorderBrush="#CEDAE7"
+                             AutomationProperties.Name="按图标名称或文件名搜索桌面图标" />
+                    <TextBlock Text="按名称或文件名搜索，如「项目」" Margin="11,0,8,0" Foreground="#657A91"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" IsHitTestVisible="False">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Text, ElementName=SearchInput}" Value="">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </Grid>
+                <ComboBox x:Name="KindFilter" Grid.Column="1" SelectedIndex="0" Padding="7,5" AutomationProperties.Name="图标类型筛选">
+                    <ComboBoxItem Content="全部类型" />
+                    <ComboBoxItem Content="文件夹" Tag="{x:Static desktop:DesktopIconKind.Folder}" />
+                    <ComboBoxItem Content="快捷方式" Tag="{x:Static desktop:DesktopIconKind.Shortcut}" />
+                    <ComboBoxItem Content="文件" Tag="{x:Static desktop:DesktopIconKind.File}" />
+                    <ComboBoxItem Content="系统" Tag="{x:Static desktop:DesktopIconKind.System}" />
+                    <ComboBoxItem Content="其他" Tag="{x:Static desktop:DesktopIconKind.Unknown}" />
+                </ComboBox>
+                <CheckBox x:Name="UngroupedFilter" Grid.Column="2" Content="仅未分组" VerticalAlignment="Center" Margin="13,0,0,0" />
+            </Grid>
+            <DockPanel Grid.Row="1" Margin="2,10,0,8" LastChildFill="True">
+                <Button DockPanel.Dock="Right" Content="重置筛选" Click="ResetFilters_Click" MinHeight="26" Padding="9,2" FontSize="11" />
+                <TextBlock x:Name="ResultText" Foreground="#516880" VerticalAlignment="Center" />
+            </DockPanel>
+            <Grid Grid.Row="2">
+                <ListBox x:Name="ResultList" Background="White" BorderBrush="#DDE5ED" Padding="2"
+                         AutomationProperties.Name="可添加的桌面图标" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="ToolTip" Value="{Binding Detail}" />
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Border BorderBrush="#E8EEF4" BorderThickness="0,0,0,1" Padding="10,4" Background="Transparent">
+                                <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanAdd}"
+                                          AutomationProperties.Name="{Binding AccessibleName}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
+                                    <Grid Background="Transparent" MinHeight="45" Margin="7,0,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="43" /><ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="78" /><ColumnDefinition Width="166" />
+                                        </Grid.ColumnDefinitions>
+                                        <ContentControl Content="{Binding Icon}" ContentTemplate="{StaticResource DesktopIconGlyph}" HorizontalAlignment="Left" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,9,0">
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Source}" Foreground="#60758C" FontSize="11" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="2" Text="{Binding Kind}" FontSize="11" Foreground="#516880" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="3" Text="{Binding Ownership}" FontSize="11" Foreground="#365F76" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </Grid>
+                                </CheckBox>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <StackPanel x:Name="EmptyState" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False">
+                    <TextBlock x:Name="EmptyTitle" Foreground="#213952" FontWeight="SemiBold" FontSize="16" TextAlignment="Center" />
+                    <TextBlock x:Name="EmptyDetail" Foreground="#60758C" Margin="0,7,0,0" TextAlignment="Center" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </DockPanel>
+</Window>

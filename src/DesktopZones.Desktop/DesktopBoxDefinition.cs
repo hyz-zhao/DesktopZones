@@ -10,3 +10,10 @@ public sealed class DesktopBoxBoundsChangedEventArgs(string zoneId, string monit
     public string MonitorId { get; } = monitorId;
     public Core.Geometry.NormalizedRect Bounds { get; } = bounds;
 }
+
+public sealed class DesktopBoxFilesDroppedEventArgs(string zoneId, IReadOnlyList<string> paths) : EventArgs
+{
+    public string ZoneId { get; } = zoneId;
+    public IReadOnlyList<string> Paths { get; } = paths;
+    public bool Accepted { get; set; }
+}

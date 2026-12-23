@@ -8,25 +8,33 @@ public partial class App : Application
 {
     private Mutex? _instanceMutex;
     private bool _ownsMutex;
+    internal bool IsEndingSession { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
     {
         DesktopDpiAwareness.TryEnablePerMonitorV2();
         base.OnStartup(e);
-        var smoke = e.Args.Contains("--smoke-test") || e.Args.Contains("--smoke-read-only") || e.Args.Contains("--smoke-boxes");
+        var demo = e.Args.Any(arg => arg is "--demo" or "--smoke-test" or "--smoke-boxes" or "--smoke-resident");
+        var smoke = e.Args.Any(arg => arg is "--smoke-test" or "--smoke-read-only" or "--smoke-boxes" or "--smoke-resident");
         if (!smoke)
         {
             _instanceMutex = new Mutex(true, @"Local\DesktopZones.Preview.0.1", out _ownsMutex);
             if (!_ownsMutex)
             {
-                MessageBox.Show("DesktopZones 测试版已经在运行，请查看任务栏中的窗口。", "DesktopZones");
+                MessageBox.Show("DesktopZones 已经在运行。请查看任务栏中的管理窗口，或右下角通知区域（可能在 ^ 菜单中）。", "DesktopZones");
                 Shutdown();
                 return;
             }
         }
 
-        MainWindow = new MainWindow(e.Args.Contains("--demo") || e.Args.Contains("--smoke-test") || e.Args.Contains("--smoke-boxes"), smoke);
+        MainWindow = new MainWindow(demo, smoke);
         MainWindow.Show();
+    }
+
+    protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+    {
+        base.OnSessionEnding(e);
+        IsEndingSession = !e.Cancel;
     }
 
     protected override void OnExit(ExitEventArgs e)

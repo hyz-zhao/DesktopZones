@@ -173,7 +173,7 @@ public partial class MainWindow
         PreviewCanvas.ReleaseMouseCapture();
         if (changed)
         {
-            _undo.Push(before);
+            _undo.Push(new UndoEntry(before, AutoSaved: false));
             _dirty = true;
         }
 

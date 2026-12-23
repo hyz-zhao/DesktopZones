@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\DesktopZones.Core\DesktopZones.Core.csproj" />
+    <InternalsVisibleTo Include="DesktopZones.Desktop.Tests" />
   </ItemGroup>
 
   <PropertyGroup>

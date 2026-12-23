@@ -16,10 +16,16 @@ public partial class MainWindow
     {
         var report = new List<string>();
         var output = Path.GetDirectoryName(_configPath)!;
+        var resident = Environment.GetCommandLineArgs().Contains("--smoke-resident");
         Directory.CreateDirectory(output);
         try
         {
             Check(!ApplyDesktopButton.IsEnabled && !RestoreDesktopButton.IsEnabled, "自动冒烟禁止真实位置写入入口");
+            if (resident)
+            {
+                await RunResidentSmokeAsync(output, report);
+                return;
+            }
             if (Environment.GetCommandLineArgs().Contains("--smoke-boxes"))
             {
                 await RunBoxesSmokeAsync(output, report);
@@ -102,6 +108,7 @@ public partial class MainWindow
             OnlyUngrouped.IsChecked = false;
             Undo_Click(this, new RoutedEventArgs());
             Check(_workspace.FindZoneIdForIcon(rows[0].Identity) == id, "撤销移出区域");
+            await RunIconPickerSmokeAsync(output, report);
             // 截图恢复干净的初始演示，避免流程测试刻意制造的区域重叠干扰视觉检查。
             _workspace = new DesktopZoneWorkspace();
             CreateInitialZones();
@@ -133,7 +140,7 @@ public partial class MainWindow
         catch (Exception exception)
         {
             report.Add("FAIL: " + exception);
-            File.WriteAllLines(Path.Combine(output, "result.txt"), report);
+            File.WriteAllLines(Path.Combine(output, resident ? "resident-result.txt" : "result.txt"), report);
             Application.Current.Shutdown(1);
         }
 

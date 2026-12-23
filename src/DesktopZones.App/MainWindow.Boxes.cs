@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.IO;
 using System.Windows;
 using DesktopZones.Core.Zones;
 using DesktopZones.Desktop;
@@ -30,44 +29,120 @@ public partial class MainWindow
         }));
     }
 
-    private void Box_BoundsCommitted(object? sender, DesktopBoxBoundsChangedEventArgs args) => Guard(() =>
+    private void Box_BoundsCommitted(object? sender, DesktopBoxBoundsChangedEventArgs args)
     {
-        var zone = _workspace.GetZone(args.ZoneId);
-        if (zone.IsLocked) return;
-        Change(() => ReplaceZone(zone.MoveTo(args.Bounds)), zone.Id);
-        // 拖动结束才保存一次，不在每帧写盘。失败时保留未保存状态并明确提示。
-        if (!_loadFailed)
+        try
         {
-            _store.Save(_configPath, _workspace);
-            _dirty = false;
-            UpdateTitle();
+            CommitSavedEdit(args.ZoneId, workspace => workspace.MoveZone(args.ZoneId, args.Bounds));
+            ReportBoxFeedback(args.ZoneId, "位置与尺寸已保存", "收纳框的位置与尺寸已保存；内容超出可见范围时可滚动浏览。");
         }
-        SetStatus("收纳框的位置与大小已保存；内容超出可见范围时可滚动浏览。");
-    });
+        catch (Exception exception) when (IsExpected(exception))
+        {
+            RefreshAll(args.ZoneId); // 拖动期间窗口已移动，写入失败时还原配置中保存的位置。
+            ReportBoxFeedback(args.ZoneId, "保存失败，已还原", "未更改收纳框的位置或尺寸：" + exception.Message, error: true);
+        }
+    }
 
-    private void Box_ManageRequested(string zoneId)
+    private void Box_FilesDropped(object? sender, DesktopBoxFilesDroppedEventArgs args)
     {
-        WindowState = WindowState.Normal;
-        Show();
-        Activate();
+        try
+        {
+            EnsureSavedEditAvailable();
+            var zone = _workspace.GetZone(args.ZoneId);
+            var resolved = DesktopBoxDropResolver.Resolve(args.Paths, _snapshot.Icons);
+            if (resolved.Identities.Count == 0)
+            {
+                ReportBoxFeedback(zone.Id, "未找到匹配的桌面图标", "仅接收已扫描到的桌面文件、文件夹和快捷方式。新建或重命名后请先重新扫描。", error: true);
+                return;
+            }
+
+            var existing = zone.IconIdentities.ToHashSet(StringComparer.Ordinal);
+            var added = resolved.Identities.Where(identity => !existing.Contains(identity)).ToArray();
+            if (added.Length > 0)
+            {
+                CommitSavedEdit(zone.Id, workspace =>
+                {
+                    foreach (var identity in added) workspace.AssignIcon(zone.Id, identity);
+                });
+            }
+
+            args.Accepted = true;
+            var label = added.Length > 0 ? $"已收纳 {added.Length} 项并保存" : "入口已在此框中";
+            if (resolved.RejectedCount > 0) label += $" · 跳过 {resolved.RejectedCount} 项";
+            ReportBoxFeedback(zone.Id, label, label + "。原文件与桌面图标保持不变。");
+        }
+        catch (Exception exception) when (IsExpected(exception))
+        {
+            ReportBoxFeedback(args.ZoneId, "未添加入口", "未更改图标归属：" + exception.Message, error: true);
+        }
+    }
+
+    private void Box_ItemRemovalRequested(string zoneId, DesktopBoxEntry entry)
+    {
+        try
+        {
+            if (_workspace.FindZoneIdForIcon(entry.Identity) != zoneId) return;
+            CommitSavedEdit(zoneId, workspace => workspace.UnassignIcon(entry.Identity));
+            ReportBoxFeedback(zoneId, "已移出收纳框并保存", "已移出入口并保存。可撤销；原文件和桌面图标保留。");
+        }
+        catch (Exception exception) when (IsExpected(exception))
+        {
+            ReportBoxFeedback(zoneId, "未移出入口", "未更改图标归属：" + exception.Message, error: true);
+        }
+    }
+
+    private void CommitSavedEdit(string zoneId, Action<DesktopZoneWorkspace> change)
+    {
+        EnsureSavedEditAvailable();
+        CancelDrag();
+        var before = _workspace.Zones.ToArray();
+        var next = new DesktopZoneWorkspace(before);
+        change(next);
+        // 成功写入配置后才发布新归属，避免框内看似成功但重启后丢失。
+        WriteConfiguration(next);
+        _workspace = next;
+        _undo.Push(new UndoEntry(before, AutoSaved: true));
+        _dirty = false;
         RefreshAll(zoneId);
     }
 
-    private void Box_ItemInvoked(string zoneId, DesktopBoxEntry entry) => Guard(() =>
+    private void EnsureSavedEditAvailable()
     {
-        if (_smoke || _demo || !entry.CanOpen)
+        if (!_ready || !IsEnabled || _desktopBusy || _exitRequested)
+            throw new InvalidOperationException("请等待当前操作完成后重试。");
+        if (_loadFailed)
+            throw new InvalidOperationException("原配置加载失败，为保护原文件，本次不能自动保存。");
+    }
+
+    private void ReportBoxFeedback(string zoneId, string label, string detail, bool error = false)
+    {
+        _boxes?.ShowFeedback(zoneId, label, detail, error);
+        SetStatus(detail, error);
+    }
+
+    private void Box_ItemInvoked(string zoneId, DesktopBoxEntry entry)
+    {
+        if (!entry.CanOpen) return;
+        try
         {
-            SetStatus("演示入口：" + entry.DisplayName);
-            return;
+            if (_smoke || _demo)
+            {
+                ReportBoxFeedback(zoneId, "演示入口", "演示入口：" + entry.DisplayName);
+                return;
+            }
+            var target = entry.Icon!.FileSystemPath;
+            if (string.IsNullOrWhiteSpace(target))
+            {
+                target = entry.Icon.ParsingName;
+                if (target?.StartsWith("::{", StringComparison.Ordinal) == true) target = "shell:" + target;
+            }
+            if (string.IsNullOrWhiteSpace(target)) throw new InvalidOperationException("该图标没有可打开的路径，请重新扫描。");
+            Process.Start(new ProcessStartInfo { FileName = target, UseShellExecute = true });
+            SetStatus("已打开：" + entry.DisplayName);
         }
-        var target = entry.Icon!.FileSystemPath;
-        if (string.IsNullOrWhiteSpace(target))
+        catch (Exception exception) when (IsExpected(exception))
         {
-            target = entry.Icon.ParsingName;
-            if (target?.StartsWith("::{", StringComparison.Ordinal) == true) target = "shell:" + target;
+            ReportBoxFeedback(zoneId, "打开失败", exception.Message, error: true);
         }
-        if (string.IsNullOrWhiteSpace(target)) throw new InvalidOperationException("该图标没有可打开的路径，请重新扫描。");
-        Process.Start(new ProcessStartInfo { FileName = target, UseShellExecute = true });
-        SetStatus("已打开：" + entry.DisplayName);
-    });
+    }
 }
