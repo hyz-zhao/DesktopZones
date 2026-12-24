@@ -33,7 +33,7 @@ public partial class DesktopBoxWindow : Window
     public int ItemCount => IconItems.Items.Count;
     public double ScrollableHeight => Scroller.ScrollableHeight;
     public double VerticalOffset => Scroller.VerticalOffset;
-    public bool IsManipulating => _gestureThumb is not null;
+    public bool IsManipulating => _gestureThumb is not null || _itemDrag is not null;
     internal bool IsServiceClosing { get; set; }
     public event EventHandler<DesktopBoxBoundsChangedEventArgs>? BoundsCommitted;
     public event Action<string, DesktopBoxEntry>? ItemInvoked;
@@ -51,6 +51,13 @@ public partial class DesktopBoxWindow : Window
 
     public void UpdateBox(DesktopBoxDefinition definition)
     {
+        var itemsChanged = _entries is null || !_entries.SequenceEqual(definition.Items);
+        if (itemsChanged || Definition.Zone.Layout.SortMode != definition.Zone.Layout.SortMode
+            || Definition.Zone.Bounds != definition.Zone.Bounds || Definition.Monitor != definition.Monitor)
+        {
+            CancelItemDrag();
+        }
+
         Definition = definition;
         var zone = definition.Zone;
         Title = $"DesktopZones Box - {zone.Title}";
@@ -60,7 +67,7 @@ public partial class DesktopBoxWindow : Window
         ResizeThumb.Visibility = zone.IsLocked ? Visibility.Hidden : Visibility.Visible;
         var argb = zone.Style.AccentColorArgb;
         Frame.BorderBrush = new SolidColorBrush(Color.FromArgb(185, (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb));
-        if (_entries is null || !_entries.SequenceEqual(definition.Items))
+        if (itemsChanged)
         {
             var offset = Scroller.VerticalOffset;
             _entries = definition.Items.ToArray();
@@ -69,6 +76,7 @@ public partial class DesktopBoxWindow : Window
         }
 
         EmptyText.Visibility = definition.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateFooter();
         if (!IsManipulating)
         {
             SetPhysicalBounds(DesktopBoxGeometry.ClampToWorkArea(zone.Bounds.ToPixelRect(definition.Monitor.Bounds), definition.Monitor));
@@ -183,7 +191,13 @@ public partial class DesktopBoxWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && _gestureThumb is not null)
+        if (e.Key != Key.Escape) return;
+        if (_itemDrag is not null || _itemPress is not null)
+        {
+            CancelItemDrag();
+            e.Handled = true;
+        }
+        else if (_gestureThumb is not null)
         {
             _gestureThumb.CancelDrag();
             e.Handled = true;
@@ -227,8 +241,15 @@ public partial class DesktopBoxWindow : Window
 
     public void ScrollToEnd() => Scroller.ScrollToEnd();
 
+    protected override void OnDeactivated(EventArgs e)
+    {
+        CancelItemDrag();
+        base.OnDeactivated(e);
+    }
+
     protected override void OnClosed(EventArgs e)
     {
+        CancelItemDrag();
         _feedbackTimer?.Stop();
         _handle = IntPtr.Zero;
         base.OnClosed(e);

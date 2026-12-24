@@ -413,23 +413,13 @@ public partial class MainWindow : Window
     {
         var zone = RequireZone();
         var rows = RequireSelectedIcons();
-        if (rows.Length != 1 || rows[0].ZoneId != zone.Id || zone.Layout.SortMode != DesktopZoneSortMode.Manual)
+        if (rows.Length != 1 || rows[0].ZoneId != zone.Id)
         {
-            throw new InvalidOperationException("请将排序设为手动，并只选择一个属于当前区域的图标。");
+            throw new InvalidOperationException("请只选择一个属于当前区域的图标。");
         }
 
-        var order = zone.IconIdentities.ToList();
-        var index = order.IndexOf(rows[0].Identity);
-        var target = index + direction;
-        if (target < 0 || target >= order.Count)
-        {
-            return;
-        }
-
-        (order[index], order[target]) = (order[target], order[index]);
-        Change(() => _workspace.ReorderZoneIcons(zone.Id, order), zone.Id);
-        IconGrid.SelectedItem = ((IEnumerable<IconRow>)IconGrid.ItemsSource).FirstOrDefault(row => row.Identity == rows[0].Identity);
-        SetStatus("已更新手动顺序。可继续选择图标并上移 / 下移。");
+        if (MoveIconByStep(zone, rows[0].Identity, direction))
+            IconGrid.SelectedItem = ((IEnumerable<IconRow>)IconGrid.ItemsSource).FirstOrDefault(row => row.Identity == rows[0].Identity);
     }
 
     private void Change(Action action, string? selectedId = null)
@@ -508,6 +498,7 @@ public partial class MainWindow : Window
         {
             service.BoundsCommitted += Box_BoundsCommitted;
             service.FilesDropped += Box_FilesDropped;
+            service.ItemReorderRequested += Box_ItemReorderRequested;
             service.ItemInvoked += Box_ItemInvoked;
             service.ItemRemovalRequested += Box_ItemRemovalRequested;
             service.ManageRequested += ShowManager;
@@ -519,7 +510,7 @@ public partial class MainWindow : Window
 
             _boxes = service;
             LayerButton.Content = "隐藏桌面收纳框";
-            SetStatus("桌面收纳框已显示：拖入桌面图标后自动保存；滚轮浏览，双击打开入口。");
+            SetStatus("桌面收纳框已显示：可拖入图标；在手动顺序下，拖动框内图标可排序。");
         }
         catch
         {
@@ -576,7 +567,7 @@ public partial class MainWindow : Window
 
     private void UpdateTitle()
     {
-        Title = $"DesktopZones · {(_demo ? "演示数据" : "桌面收纳测试版")} 0.4.1{(_dirty ? " · 未保存" : "")}";
+        Title = $"DesktopZones · {(_demo ? "演示数据" : "桌面收纳测试版")} 0.4.2{(_dirty ? " · 未保存" : "")}";
         ConfigPathText.Text = (_loadFailed ? "配置异常，已禁止覆盖保存 | " : "配置：") + _configPath;
         UndoButton.IsEnabled = _undo.Count > 0;
         SaveButton.IsEnabled = !_loadFailed;

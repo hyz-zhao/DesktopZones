@@ -91,6 +91,26 @@ public partial class MainWindow
 
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
         SaveImage(this, Path.Combine(output, "zone-contents.png"));
+        ZoneContentsList.SelectedIndex = 0;
+        Check(!MoveEntryUpButton.IsEnabled && MoveEntryDownButton.IsEnabled, "区域内容页自动禁用无法上移的按钮");
+        Click(MoveEntryDownButton);
+        Check(ZoneContentsList.SelectedItem is ZoneContentRow moved && moved.Entry.Identity == ids[1]
+            && ZoneContentsList.SelectedIndex == 1 && _store.Load(_configPath).GetZone("work").IconIdentities.SequenceEqual([ids[0], ids[1], ids[2]]),
+            "区域内容页下移一项并自动保存，保留当前选中图标");
+        Click(MoveEntryUpButton);
+        Check(ZoneContentsList.SelectedIndex == 0 && _store.Load(_configPath).GetZone("work").IconIdentities.SequenceEqual([ids[1], ids[0], ids[2]]),
+            "区域内容页上移一项并自动保存");
+        Click(UndoButton);
+        Click(UndoButton);
+        Check(_store.Load(_configPath).GetZone("work").IconIdentities.SequenceEqual([ids[1], ids[0], ids[2]]), "管理页调整顺序后可逐次撤销并保存");
+        var manual = _workspace.GetZone("work");
+        ReplaceZone(manual.WithLayout(new DesktopZoneLayoutOptions(sortMode: DesktopZoneSortMode.DisplayName)));
+        RefreshAll("work");
+        Check(!MoveEntryUpButton.IsEnabled && !MoveEntryDownButton.IsEnabled && ZoneOrderHint.Text.Contains("按名称排序"),
+            "自动排序时明确提示切换到手动顺序，不允许微调");
+        ReplaceZone(manual);
+        RefreshAll("work");
+        await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
         var remove = FindVisual<Button>(ZoneContentsList).Single(button => Equals(button.Content, "移出")
             && button.DataContext is ZoneContentRow row && row.Entry.Identity == ids[0]);
         Click(remove);

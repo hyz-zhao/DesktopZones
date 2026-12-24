@@ -5,6 +5,7 @@
         ResizeMode="NoResize" ShowInTaskbar="False" ShowActivated="False" Topmost="False"
         WindowStartupLocation="Manual" FontFamily="Microsoft YaHei UI" Foreground="#F2F6FF"
         PreviewKeyDown="Window_PreviewKeyDown" AllowDrop="True"
+        PreviewMouseMove="Window_PreviewMouseMove" PreviewMouseLeftButtonUp="Window_PreviewMouseLeftButtonUp"
         PreviewDragEnter="Box_PreviewDragOver" PreviewDragOver="Box_PreviewDragOver"
         PreviewDragLeave="Box_PreviewDragLeave" PreviewDrop="Box_PreviewDrop">
     <Window.Resources>
@@ -47,34 +48,39 @@
                 </StackPanel>
                 <Button Grid.Column="1" Content="⋯" ToolTip="打开管理窗口" Background="Transparent" BorderThickness="0" Foreground="#BFCFE3" FontSize="20" Cursor="Hand" Click="Manage_Click" />
             </Grid>
-            <ScrollViewer x:Name="Scroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                          CanContentScroll="False" PanningMode="VerticalOnly" Focusable="False">
-                <ItemsControl x:Name="IconItems" HorizontalContentAlignment="Stretch">
-                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Button Style="{StaticResource ItemButton}" ToolTip="{Binding ToolTip}" IsEnabled="{Binding CanOpen}"
-                                    ContextMenuService.ShowOnDisabled="True"
-                                    MouseDoubleClick="Item_MouseDoubleClick" PreviewKeyDown="Item_PreviewKeyDown">
-                                <Button.ContextMenu>
-                                    <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
-                                        <MenuItem Header="打开" IsEnabled="{Binding CanOpen}" Click="Item_Open_Click" />
-                                        <MenuItem Header="移出收纳框" Click="Item_Remove_Click" />
-                                    </ContextMenu>
-                                </Button.ContextMenu>
-                                <StackPanel Width="68">
-                                    <Grid Height="38" Margin="0,0,0,5">
-                                        <TextBlock Text="{Binding Fallback}" FontSize="28" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                        <Image Source="{Binding Image}" Width="36" Height="36" Stretch="Uniform" />
-                                    </Grid>
-                                    <TextBlock Text="{Binding Name}" FontSize="11" TextAlignment="Center" TextWrapping="Wrap"
-                                               TextTrimming="CharacterEllipsis" MaxHeight="32" Foreground="#EDF4FF" />
-                                </StackPanel>
-                            </Button>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </ScrollViewer>
+            <Grid x:Name="ItemsSurface" Grid.Row="1" LostMouseCapture="ItemsSurface_LostMouseCapture" SizeChanged="ItemsSurface_SizeChanged">
+                <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                              CanContentScroll="False" PanningMode="VerticalOnly" Focusable="False" ScrollChanged="ItemScroller_ScrollChanged">
+                    <ItemsControl x:Name="IconItems" HorizontalContentAlignment="Stretch">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Style="{StaticResource ItemButton}" ToolTip="{Binding ToolTip}" IsEnabled="{Binding CanOpen}"
+                                        ContextMenuService.ShowOnDisabled="True" PreviewMouseLeftButtonDown="Item_PreviewMouseLeftButtonDown"
+                                        MouseDoubleClick="Item_MouseDoubleClick" PreviewKeyDown="Item_PreviewKeyDown">
+                                    <Button.ContextMenu>
+                                        <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                            <MenuItem Header="打开" IsEnabled="{Binding CanOpen}" Click="Item_Open_Click" />
+                                            <MenuItem Header="移出收纳框" Click="Item_Remove_Click" />
+                                        </ContextMenu>
+                                    </Button.ContextMenu>
+                                    <StackPanel Width="68">
+                                        <Grid Height="38" Margin="0,0,0,5">
+                                            <TextBlock Text="{Binding Fallback}" FontSize="28" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            <Image Source="{Binding Image}" Width="36" Height="36" Stretch="Uniform" />
+                                        </Grid>
+                                        <TextBlock Text="{Binding Name}" FontSize="11" TextAlignment="Center" TextWrapping="Wrap"
+                                                   TextTrimming="CharacterEllipsis" MaxHeight="32" Foreground="#EDF4FF" />
+                                    </StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+                <Canvas ClipToBounds="True" IsHitTestVisible="False">
+                    <Border x:Name="InsertionMark" Width="3" Background="#8CE8D0" CornerRadius="1.5" Visibility="Collapsed" />
+                </Canvas>
+            </Grid>
             <TextBlock x:Name="EmptyText" Grid.Row="1" Text="把桌面文件夹或快捷方式拖到这里" FontSize="11" Foreground="#8FA8C5"
                        HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" IsHitTestVisible="False" />
             <TextBlock x:Name="FooterText" Grid.Row="2" Text="拖入桌面图标 · 双击打开" FontSize="10" Foreground="#9EB6D0"

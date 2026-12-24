@@ -17,3 +17,11 @@ public sealed class DesktopBoxFilesDroppedEventArgs(string zoneId, IReadOnlyList
     public IReadOnlyList<string> Paths { get; } = paths;
     public bool Accepted { get; set; }
 }
+
+public sealed class DesktopBoxItemReorderEventArgs(string zoneId, string identity, string anchorIdentity, bool insertAfter) : EventArgs
+{
+    public string ZoneId { get; } = zoneId;
+    public string Identity { get; } = identity;
+    public string AnchorIdentity { get; } = anchorIdentity;
+    public bool InsertAfter { get; } = insertAfter;
+}

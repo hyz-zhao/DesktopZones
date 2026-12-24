@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
+using DesktopZones.Core.Zones;
 
 namespace DesktopZones.Desktop;
 
@@ -101,9 +102,16 @@ public partial class DesktopBoxWindow
 
     private void UpdateFooter()
     {
-        FooterText.Text = _fileDragOver ? "松开添加入口 · 原图标保留" : _feedback?.Label ?? "拖入桌面图标 · 双击打开";
-        FooterText.ToolTip = _fileDragOver ? "只保存归属，不移动文件" : _feedback?.Detail;
-        FooterText.Foreground = _fileDragOver ? FooterSuccess : _feedback is { Error: true } ? FooterError
+        var canReorder = Definition.Zone.Layout.SortMode == DesktopZoneSortMode.Manual;
+        var defaultLabel = ItemCount < 2 ? "拖入桌面图标 · 双击打开"
+            : canReorder ? "拖动排序 · 双击打开" : "自动排序 · 可切换到手动顺序";
+        var defaultHint = ItemCount < 2 ? "可把桌面文件、文件夹或快捷方式拖入收纳框"
+            : canReorder ? "按住框内图标拖动只调整顺序；从桌面拖入可添加入口。" : ManualOrderHint;
+        FooterText.Text = _fileDragOver ? "松开添加入口 · 原图标保留"
+            : _itemDrag is not null ? "松开调整顺序 · Esc 取消" : _feedback?.Label ?? defaultLabel;
+        FooterText.ToolTip = _fileDragOver ? "只保存归属，不移动文件"
+            : _itemDrag is not null ? "在当前框的图标区内松开；拖出后松手可取消。" : _feedback?.Detail ?? defaultHint;
+        FooterText.Foreground = _fileDragOver || _itemDrag is not null ? FooterSuccess : _feedback is { Error: true } ? FooterError
             : _feedback is not null ? FooterSuccess : FooterNormal;
     }
 

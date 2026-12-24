@@ -53,7 +53,8 @@ public partial class MainWindow
         service.UpdateBoxes(CreateBoxes());
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
         window.UpdateLayout();
-        Check(window.ItemCount == 48 && window.ScrollableHeight > 0, "缩小框后仍可滚动全部图标");
+        Check(window.ItemCount == 48 && window.ScrollableHeight > 0
+            && window.Definition.Items.Select(entry => entry.Identity).SequenceEqual(box.IconIdentities), "缩小框重新换行，保留全部图标和顺序");
         _workspace = new DesktopZoneWorkspace([small.SetLocked(true)]);
         service.UpdateBoxes(CreateBoxes());
         var thumbs = FindVisual<Thumb>(window).ToArray();

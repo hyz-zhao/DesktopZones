@@ -48,6 +48,18 @@ public partial class MainWindow
         Check(stored.GetZone("daily").IconIdentities.SequenceEqual([folderId, shortcutId])
             && stored.GetZone("work").IconIdentities.Count == 0 && !_dirty, "落盘后可恢复归区并保持跨框唯一");
 
+        var reorder = new DesktopBoxItemReorderEventArgs("daily", folderId, shortcutId, insertAfter: true);
+        Box_ItemReorderRequested(service, reorder);
+        Check(target.Definition.Items.Select(entry => entry.Identity).SequenceEqual([shortcutId, folderId])
+            && _store.Load(_configPath).GetZone("daily").IconIdentities.SequenceEqual([shortcutId, folderId]) && !_dirty,
+            "管理窗口隐藏时，收纳框顺序立即刷新并自动保存");
+        var reorderedUndoCount = _undo.Count;
+        Box_ItemReorderRequested(service, reorder);
+        Check(_undo.Count == reorderedUndoCount, "拖到原位置不创建额外撤销记录");
+        Undo_Click(this, new RoutedEventArgs());
+        Check(target.Definition.Items[0].Identity == folderId && _store.Load(_configPath).GetZone("daily").IconIdentities[0] == folderId,
+            "撤销收纳框排序会刷新框且写回配置");
+
         var undoCount = _undo.Count;
         var repeat = new DesktopBoxFilesDroppedEventArgs("daily", [folderPath, folderPath]);
         Box_FilesDropped(service, repeat);
@@ -55,6 +67,9 @@ public partial class MainWindow
 
         using (File.Open(_configPath, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
+            Box_ItemReorderRequested(service, reorder);
+            Check(target.Definition.Items[0].Identity == folderId && _store.Load(_configPath).GetZone("daily").IconIdentities[0] == folderId
+                && _undo.Count == undoCount && StatusText.Text.Contains("原顺序不变"), "保存失败时收纳框排序不变且可重试");
             var blocked = new DesktopBoxFilesDroppedEventArgs("work", [shortcutPath]);
             Box_FilesDropped(service, blocked);
             Check(!blocked.Accepted && _workspace.FindZoneIdForIcon(shortcutId) == "daily"

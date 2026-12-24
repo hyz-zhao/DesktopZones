@@ -33,7 +33,11 @@ public partial class MainWindow
     {
         try
         {
-            CommitSavedEdit(args.ZoneId, workspace => workspace.MoveZone(args.ZoneId, args.Bounds));
+            CommitSavedEdit(args.ZoneId, workspace =>
+            {
+                workspace.MoveZone(args.ZoneId, args.Bounds);
+                return true;
+            });
             ReportBoxFeedback(args.ZoneId, "位置与尺寸已保存", "收纳框的位置与尺寸已保存；内容超出可见范围时可滚动浏览。");
         }
         catch (Exception exception) when (IsExpected(exception))
@@ -63,6 +67,7 @@ public partial class MainWindow
                 CommitSavedEdit(zone.Id, workspace =>
                 {
                     foreach (var identity in added) workspace.AssignIcon(zone.Id, identity);
+                    return true;
                 });
             }
 
@@ -91,19 +96,32 @@ public partial class MainWindow
         }
     }
 
-    private void CommitSavedEdit(string zoneId, Action<DesktopZoneWorkspace> change)
+    private void Box_ItemReorderRequested(object? sender, DesktopBoxItemReorderEventArgs args)
+    {
+        try
+        {
+            SaveIconOrder(args.ZoneId, args.Identity, args.AnchorIdentity, args.InsertAfter);
+        }
+        catch (Exception exception) when (IsExpected(exception))
+        {
+            ReportBoxFeedback(args.ZoneId, "未调整图标顺序", "原顺序不变：" + exception.Message, error: true);
+        }
+    }
+
+    private bool CommitSavedEdit(string zoneId, Func<DesktopZoneWorkspace, bool> change)
     {
         EnsureSavedEditAvailable();
         CancelDrag();
         var before = _workspace.Zones.ToArray();
         var next = new DesktopZoneWorkspace(before);
-        change(next);
-        // 成功写入配置后才发布新归属，避免框内看似成功但重启后丢失。
+        if (!change(next)) return false;
+        // 成功写入配置后才刷新收纳框；无变化时不写盘或创建撤销记录。
         WriteConfiguration(next);
         _workspace = next;
         _undo.Push(new UndoEntry(before, AutoSaved: true));
         _dirty = false;
         RefreshAll(zoneId);
+        return true;
     }
 
     private void EnsureSavedEditAvailable()

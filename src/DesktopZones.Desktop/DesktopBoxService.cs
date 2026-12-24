@@ -19,6 +19,7 @@ public sealed class DesktopBoxService : IDisposable
     public string? LastError { get; private set; }
     public event EventHandler<DesktopBoxBoundsChangedEventArgs>? BoundsCommitted;
     public event EventHandler<DesktopBoxFilesDroppedEventArgs>? FilesDropped;
+    public event EventHandler<DesktopBoxItemReorderEventArgs>? ItemReorderRequested;
     public event Action<string, DesktopBoxEntry>? ItemInvoked;
     public event Action<string, DesktopBoxEntry>? ItemRemovalRequested;
     public event Action<string>? ManageRequested;
@@ -82,6 +83,7 @@ public sealed class DesktopBoxService : IDisposable
                     window = new DesktopBoxWindow(current, _icons);
                     window.BoundsCommitted += (_, args) => BoundsCommitted?.Invoke(this, args);
                     window.FilesDropped += (_, args) => FilesDropped?.Invoke(this, args);
+                    window.ItemReorderRequested += (_, args) => ItemReorderRequested?.Invoke(this, args);
                     window.ItemInvoked += (zoneId, entry) => ItemInvoked?.Invoke(zoneId, entry);
                     window.ItemRemovalRequested += (zoneId, entry) => ItemRemovalRequested?.Invoke(zoneId, entry);
                     window.ManageRequested += zoneId => ManageRequested?.Invoke(zoneId);
