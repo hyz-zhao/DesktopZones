@@ -99,6 +99,9 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool IsWindowVisible(IntPtr windowHandle);
 
+    [DllImport("user32.dll")]
+    internal static extern IntPtr WindowFromPoint(NativePoint point);
+
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool GetWindowRect(IntPtr windowHandle, out NativeRect rect);

@@ -277,6 +277,32 @@ public sealed class DesktopZoneWorkspace
         return true;
     }
 
+    /// <summary>只转移收纳归属；可在手动排序的目标区域内指定插入位置。</summary>
+    public void TransferIcon(string sourceZoneId, string targetZoneId, string identity, string? anchorIdentity = null, bool insertAfter = false)
+    {
+        var source = GetZone(sourceZoneId);
+        var target = GetZone(targetZoneId);
+        if (source.Id == target.Id || !source.IconIdentities.Contains(identity, StringComparer.Ordinal))
+        {
+            throw new DesktopZoneException(DesktopZoneErrorCode.InvalidIconOrder,
+                "图标已不在原区域，未转移归属。", source.Id);
+        }
+
+        int? order = null;
+        if (anchorIdentity is not null)
+        {
+            var index = target.IconIdentities.ToList().IndexOf(anchorIdentity);
+            if (target.Layout.SortMode != DesktopZoneSortMode.Manual || index < 0)
+            {
+                throw new DesktopZoneException(DesktopZoneErrorCode.InvalidIconOrder,
+                    "目标区域的顺序或内容已变化，请重新拖动。", target.Id);
+            }
+            order = index + (insertAfter ? 1 : 0);
+        }
+
+        AssignIcon(target.Id, identity, order);
+    }
+
     public DesktopZone ReorderZoneIcons(
         string zoneId,
         IEnumerable<string> orderedIconIdentities)

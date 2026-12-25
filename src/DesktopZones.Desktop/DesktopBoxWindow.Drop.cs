@@ -96,22 +96,25 @@ public partial class DesktopBoxWindow
     {
         if (_fileDragOver == active) return;
         _fileDragOver = active;
-        DropOutline.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         UpdateFooter();
     }
 
     private void UpdateFooter()
     {
         var canReorder = Definition.Zone.Layout.SortMode == DesktopZoneSortMode.Manual;
-        var defaultLabel = ItemCount < 2 ? "拖入桌面图标 · 双击打开"
-            : canReorder ? "拖动排序 · 双击打开" : "自动排序 · 可切换到手动顺序";
-        var defaultHint = ItemCount < 2 ? "可把桌面文件、文件夹或快捷方式拖入收纳框"
-            : canReorder ? "按住框内图标拖动只调整顺序；从桌面拖入可添加入口。" : ManualOrderHint;
+        var transferTarget = _dragSource is not null && _dragSource != this;
+        var sorting = _dragSource == this;
+        DropOutline.Visibility = _fileDragOver || transferTarget ? Visibility.Visible : Visibility.Collapsed;
+        var defaultLabel = ItemCount == 0 ? "拖入桌面图标"
+            : canReorder ? "拖动排序或跨框移动" : "自动排序 · 可拖到其他框";
         FooterText.Text = _fileDragOver ? "松开添加入口 · 原图标保留"
-            : _itemDrag is not null ? "松开调整顺序 · Esc 取消" : _feedback?.Label ?? defaultLabel;
+            : transferTarget ? "松开移入此框 · 不移动文件"
+            : sorting ? canReorder ? "松开调整顺序 · Esc 取消" : "当前为自动排序 · 可拖到另一框"
+            : _itemDrag is not null ? "拖到其他框 · Esc 取消" : _feedback?.Label ?? defaultLabel;
         FooterText.ToolTip = _fileDragOver ? "只保存归属，不移动文件"
-            : _itemDrag is not null ? "在当前框的图标区内松开；拖出后松手可取消。" : _feedback?.Detail ?? defaultHint;
-        FooterText.Foreground = _fileDragOver || _itemDrag is not null ? FooterSuccess : _feedback is { Error: true } ? FooterError
+            : sorting && !canReorder ? ManualOrderHint
+            : _feedback?.Detail ?? "在收纳框的图标区松开；拖到所有框之外后松手可取消。";
+        FooterText.Foreground = _fileDragOver || _itemDrag is not null || transferTarget ? FooterSuccess : _feedback is { Error: true } ? FooterError
             : _feedback is not null ? FooterSuccess : FooterNormal;
     }
 

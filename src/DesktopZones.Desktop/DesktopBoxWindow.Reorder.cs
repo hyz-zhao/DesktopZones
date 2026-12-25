@@ -11,9 +11,10 @@ public partial class DesktopBoxWindow
     private const string ManualOrderHint = "打开管理窗口，在区域设置中选择「手动顺序」，再更新设置。";
     private (Button Button, Point Origin)? _itemPress;
     private ItemDrag? _itemDrag;
+    private DesktopBoxWindow? _dragSource;
     private DispatcherTimer? _itemScrollTimer;
 
-    public event EventHandler<DesktopBoxItemReorderEventArgs>? ItemReorderRequested;
+    public event EventHandler<DesktopBoxItemPlacementEventArgs>? ItemPlacementRequested;
 
     private void Item_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -37,20 +38,14 @@ public partial class DesktopBoxWindow
                 && Math.Abs(point.Y - press.Origin.Y) < SystemParameters.MinimumVerticalDragDistance) return;
 
             _itemPress = null;
-            if (ItemReorderRequested is null || IsManipulating || _fileDragOver || ItemCount < 2) return;
-            if (Definition.Zone.Layout.SortMode != DesktopZoneSortMode.Manual)
-            {
-                ShowFeedback("请先切换到手动顺序", ManualOrderHint, error: true);
-                return;
-            }
-
+            if (ItemPlacementRequested is null || IsManipulating || _fileDragOver) return;
             var index = IconItems.Items.IndexOf(press.Button.DataContext);
-            if (index < 0 || MeasureReorderCells() is not { } cells || !ItemsSurface.CaptureMouse()) return;
-            _itemDrag = new ItemDrag(index, cells);
+            if (index < 0 || !ItemsSurface.CaptureMouse()) return;
+            _itemDrag = new ItemDrag(index, Definition.Items[index].Identity);
             UpdateFooter();
         }
 
-        UpdateItemDragPreview(point);
+        UpdateItemDragPreview();
         e.Handled = true;
     }
 
@@ -60,15 +55,20 @@ public partial class DesktopBoxWindow
         if (_itemDrag is not { } drag) return;
 
         e.Handled = true;
-        var point = e.GetPosition(ItemsSurface);
-        var target = TryGetIconViewport(point, out _) ? FindDropTarget(drag, point) : null;
-        var definition = Definition;
+        var preview = LocateDrop(drag);
         CancelItemDrag();
-        if (target is { } placement)
+        if (preview is null) return;
+        var target = preview.Window;
+        if (target == this && preview.Placement is null)
         {
-            ItemReorderRequested?.Invoke(this, new DesktopBoxItemReorderEventArgs(definition.Zone.Id,
-                definition.Items[drag.SourceIndex].Identity, definition.Items[placement.AnchorIndex].Identity, placement.InsertAfter));
+            if (Definition.Zone.Layout.SortMode != DesktopZoneSortMode.Manual)
+                ShowFeedback("请先切换到手动顺序", ManualOrderHint, error: true);
+            return;
         }
+
+        var anchor = preview.Placement is { } placement ? target.Definition.Items[placement.AnchorIndex].Identity : null;
+        ItemPlacementRequested?.Invoke(this, new DesktopBoxItemPlacementEventArgs(Definition.Zone.Id, target.Definition.Zone.Id,
+            drag.Identity, anchor, preview.Placement?.InsertAfter == true));
     }
 
     private Rect[]? MeasureReorderCells()
@@ -94,26 +94,33 @@ public partial class DesktopBoxWindow
         return false;
     }
 
-    private DesktopBoxInsertionTarget? FindDropTarget(ItemDrag drag, Point point)
+    private DropPreview? LocateDrop(ItemDrag drag)
     {
-        var target = DesktopBoxInsertionGeometry.FindTarget(drag.Cells, ItemsSurface.TranslatePoint(point, IconItems));
-        // 原图标左右两侧都代表原来的位置，不产生插入标记或保存操作。
-        return target is { } placement && placement.SlotIndex != drag.SourceIndex && placement.SlotIndex != drag.SourceIndex + 1
-            ? target : null;
+        // 用屏幕物理坐标命中真正可见的本程序窗口，再换算到该窗口自己的 DPI；不向 Explorer 投递拖放。
+        if (!GetCursorPos(out var cursor) || _findBoxUnderPointer(cursor) is not { } window) return null;
+        var point = window.ItemsSurface.PointFromScreen(new Point(cursor.X, cursor.Y));
+        if (!window.TryGetIconViewport(point, out var viewport)) return null;
+
+        Rect[]? cells = null;
+        DesktopBoxInsertionTarget? placement = null;
+        if (window.Definition.Zone.Layout.SortMode == DesktopZoneSortMode.Manual && window.ItemCount > 0)
+        {
+            cells = (drag.Preview?.Window == window ? drag.Preview.Cells : null) ?? window.MeasureReorderCells();
+            if (cells is null) return null;
+            placement = DesktopBoxInsertionGeometry.FindTarget(cells, window.ItemsSurface.TranslatePoint(point, window.IconItems));
+            if (window == this && placement is { } slot && (slot.SlotIndex == drag.SourceIndex || slot.SlotIndex == drag.SourceIndex + 1))
+                placement = null;
+        }
+        return new DropPreview(window, point, viewport, cells, placement);
     }
 
-    private void UpdateItemDragPreview(Point point)
+    private void UpdateItemDragPreview()
     {
         if (_itemDrag is not { } drag) return;
-        if (!TryGetIconViewport(point, out var viewport))
-        {
-            InsertionMark.Visibility = Visibility.Collapsed;
-            _itemScrollTimer?.Stop();
-            return;
-        }
+        var preview = LocateDrop(drag);
+        SetDropPreview(drag, preview);
 
-        DrawInsertionMark(drag, point, viewport);
-        if (GetEdgeScrollOffset(point, viewport) != Scroller.VerticalOffset)
+        if (preview is not null && preview.Window.GetEdgeScrollOffset(preview.Point, preview.Viewport) != preview.Window.Scroller.VerticalOffset)
         {
             if (_itemScrollTimer is null)
             {
@@ -125,11 +132,34 @@ public partial class DesktopBoxWindow
         else _itemScrollTimer?.Stop();
     }
 
-    private void DrawInsertionMark(ItemDrag drag, Point point, Rect viewport)
+    private void SetDropPreview(ItemDrag drag, DropPreview? preview)
     {
+        var previous = drag.Preview?.Window;
+        drag.Preview = preview;
+        if (previous != preview?.Window)
+        {
+            if (previous is not null)
+            {
+                previous._dragSource = null;
+                previous.InsertionMark.Visibility = Visibility.Collapsed;
+                previous.UpdateFooter();
+            }
+            if (preview is not null)
+            {
+                preview.Window._dragSource = this;
+                preview.Window.UpdateFooter();
+            }
+        }
+
+        if (preview is not null) preview.Window.DrawInsertionMark(preview);
+    }
+
+    private void DrawInsertionMark(DropPreview preview)
+    {
+        var viewport = preview.Viewport;
         InsertionMark.Visibility = Visibility.Collapsed;
-        if (FindDropTarget(drag, point) is not { } placement || viewport.Width < InsertionMark.Width) return;
-        var cell = drag.Cells[placement.AnchorIndex];
+        if (preview.Placement is not { } placement || preview.Cells is not { } cells || viewport.Width < InsertionMark.Width) return;
+        var cell = cells[placement.AnchorIndex];
         var origin = IconItems.TranslatePoint(cell.TopLeft, ItemsSurface);
         var boundary = origin.X + (placement.InsertAfter ? cell.Width : 0);
         var top = Math.Max(viewport.Top, origin.Y + 5);
@@ -153,14 +183,14 @@ public partial class DesktopBoxWindow
             return;
         }
 
-        var point = Mouse.GetPosition(ItemsSurface);
-        if (TryGetIconViewport(point, out var viewport)) Scroller.ScrollToVerticalOffset(GetEdgeScrollOffset(point, viewport));
-        else UpdateItemDragPreview(point);
+        UpdateItemDragPreview();
+        if (_itemDrag?.Preview is { } preview)
+            preview.Window.Scroller.ScrollToVerticalOffset(preview.Window.GetEdgeScrollOffset(preview.Point, preview.Viewport));
     }
 
     private void ItemScroller_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        if (_itemDrag is not null) UpdateItemDragPreview(Mouse.GetPosition(ItemsSurface));
+        _dragSource?.UpdateItemDragPreview();
     }
 
     private void ItemsSurface_LostMouseCapture(object sender, MouseEventArgs e)
@@ -168,18 +198,29 @@ public partial class DesktopBoxWindow
         if (ReferenceEquals(e.OriginalSource, ItemsSurface)) CancelItemDrag();
     }
 
-    private void ItemsSurface_SizeChanged(object sender, SizeChangedEventArgs e) => CancelItemDrag();
+    private void ItemsSurface_SizeChanged(object sender, SizeChangedEventArgs e) => CancelParticipantDrag();
+
+    private void CancelParticipantDrag()
+    {
+        _dragSource?.CancelItemDrag();
+        CancelItemDrag();
+    }
 
     private void CancelItemDrag()
     {
         _itemPress = null;
-        if (_itemDrag is null) return;
+        if (_itemDrag is not { } drag) return;
         _itemDrag = null;
         _itemScrollTimer?.Stop();
-        InsertionMark.Visibility = Visibility.Collapsed;
+        SetDropPreview(drag, null);
         if (ItemsSurface.IsMouseCaptured) ItemsSurface.ReleaseMouseCapture();
         UpdateFooter();
     }
 
-    private sealed record ItemDrag(int SourceIndex, Rect[] Cells);
+    private sealed record ItemDrag(int SourceIndex, string Identity)
+    {
+        public DropPreview? Preview { get; set; }
+    }
+
+    private sealed record DropPreview(DesktopBoxWindow Window, Point Point, Rect Viewport, Rect[]? Cells, DesktopBoxInsertionTarget? Placement);
 }

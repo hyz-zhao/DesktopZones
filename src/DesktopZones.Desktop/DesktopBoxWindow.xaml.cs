@@ -17,6 +17,7 @@ namespace DesktopZones.Desktop;
 public partial class DesktopBoxWindow : Window
 {
     private readonly DesktopFileIconProvider _iconProvider;
+    private readonly Func<NativePoint, DesktopBoxWindow?> _findBoxUnderPointer;
     private IntPtr _handle;
     private PixelRect _bounds;
     private PixelRect _gestureBounds;
@@ -34,18 +35,21 @@ public partial class DesktopBoxWindow : Window
     public double ScrollableHeight => Scroller.ScrollableHeight;
     public double VerticalOffset => Scroller.VerticalOffset;
     public bool IsManipulating => _gestureThumb is not null || _itemDrag is not null;
+    internal bool HasInteraction => IsManipulating || _itemPress is not null || _fileDragOver;
     internal bool IsServiceClosing { get; set; }
     public event EventHandler<DesktopBoxBoundsChangedEventArgs>? BoundsCommitted;
     public event Action<string, DesktopBoxEntry>? ItemInvoked;
     public event Action<string, DesktopBoxEntry>? ItemRemovalRequested;
     public event Action<string>? ManageRequested;
 
-    internal DesktopBoxWindow(DesktopBoxDefinition definition, DesktopFileIconProvider iconProvider)
+    internal DesktopBoxWindow(DesktopBoxDefinition definition, DesktopFileIconProvider iconProvider, Func<NativePoint, DesktopBoxWindow?> findBoxUnderPointer)
     {
         _iconProvider = iconProvider;
+        _findBoxUnderPointer = findBoxUnderPointer;
         Definition = definition;
         InitializeComponent();
         SizeChanged += (_, _) => TitleText.MaxWidth = Math.Max(45, ActualWidth - 115);
+        IsVisibleChanged += (_, _) => { if (!IsVisible) CancelParticipantDrag(); };
         UpdateBox(definition);
     }
 
@@ -55,7 +59,7 @@ public partial class DesktopBoxWindow : Window
         if (itemsChanged || Definition.Zone.Layout.SortMode != definition.Zone.Layout.SortMode
             || Definition.Zone.Bounds != definition.Zone.Bounds || Definition.Monitor != definition.Monitor)
         {
-            CancelItemDrag();
+            CancelParticipantDrag();
         }
 
         Definition = definition;
@@ -104,7 +108,7 @@ public partial class DesktopBoxWindow : Window
     internal void MaintainDesktopOrder(IntPtr desktopHost, IReadOnlySet<IntPtr> boxHandles)
     {
         CorrectPhysicalBounds();
-        if (_handle == IntPtr.Zero || IsActive || IsManipulating) return;
+        if (_handle == IntPtr.Zero || IsActive || IsManipulating || _dragSource is not null) return;
         var preceding = NativeMethods.GetWindow(desktopHost, NativeMethods.GwHwndPrev);
         var sibling = preceding;
         while (boxHandles.Contains(sibling))
@@ -249,7 +253,7 @@ public partial class DesktopBoxWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
-        CancelItemDrag();
+        CancelParticipantDrag();
         _feedbackTimer?.Stop();
         _handle = IntPtr.Zero;
         base.OnClosed(e);

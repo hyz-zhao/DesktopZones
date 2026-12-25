@@ -64,6 +64,48 @@ public sealed class DesktopZoneIconReorderTests
         Assert.Same(before, workspace.GetZone("work"));
     }
 
+    [Theory]
+    [InlineData(false, "ADBCE")]
+    [InlineData(true, "ABDCE")]
+    public void Transfer_IntoManualZoneCanInsertAtAnchor(bool after, string expected)
+    {
+        var workspace = Workspace();
+        workspace.AssignIcon("daily", "D");
+        workspace.AssignIcon("work", "E");
+
+        workspace.TransferIcon("daily", "work", "D", "B", after);
+
+        Assert.Equal(expected, string.Concat(workspace.GetZone("work").IconIdentities));
+        Assert.Empty(workspace.GetZone("daily").IconIdentities);
+        Assert.Equal("work", workspace.FindZoneIdForIcon("D"));
+    }
+
+    [Fact]
+    public void Transfer_IntoEmptyOrAutomaticallySortedZoneKeepsSortMode()
+    {
+        var workspace = Workspace(DesktopZoneSortMode.DisplayName);
+        workspace.UnassignIcon("E");
+
+        workspace.TransferIcon("work", "daily", "A");
+        workspace.TransferIcon("daily", "work", "A");
+
+        Assert.Equal(["B", "C", "D", "A"], workspace.GetZone("work").IconIdentities);
+        Assert.Equal(DesktopZoneSortMode.DisplayName, workspace.GetZone("work").Layout.SortMode);
+    }
+
+    [Theory]
+    [InlineData("E", null)]
+    [InlineData("A", "missing")]
+    [InlineData("A", "B")]
+    public void Transfer_RejectsStaleSourceOrTargetWithoutChangingEitherZone(string identity, string? anchor)
+    {
+        var workspace = Workspace();
+
+        Assert.Throws<DesktopZoneException>(() => workspace.TransferIcon("work", "daily", identity, anchor));
+        Assert.Equal(["A", "B", "C", "D"], workspace.GetZone("work").IconIdentities);
+        Assert.Equal(["E"], workspace.GetZone("daily").IconIdentities);
+    }
+
     private static DesktopZoneWorkspace Workspace(DesktopZoneSortMode mode = DesktopZoneSortMode.Manual)
     {
         var bounds = new NormalizedRect(0, 0, 0.2, 0.2);

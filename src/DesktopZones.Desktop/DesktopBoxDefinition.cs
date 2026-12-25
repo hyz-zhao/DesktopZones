@@ -18,10 +18,12 @@ public sealed class DesktopBoxFilesDroppedEventArgs(string zoneId, IReadOnlyList
     public bool Accepted { get; set; }
 }
 
-public sealed class DesktopBoxItemReorderEventArgs(string zoneId, string identity, string anchorIdentity, bool insertAfter) : EventArgs
+public sealed class DesktopBoxItemPlacementEventArgs(
+    string sourceZoneId, string targetZoneId, string identity, string? anchorIdentity, bool insertAfter) : EventArgs
 {
-    public string ZoneId { get; } = zoneId;
+    public string SourceZoneId { get; } = sourceZoneId;
+    public string TargetZoneId { get; } = targetZoneId;
     public string Identity { get; } = identity;
-    public string AnchorIdentity { get; } = anchorIdentity;
+    public string? AnchorIdentity { get; } = anchorIdentity;
     public bool InsertAfter { get; } = insertAfter;
 }

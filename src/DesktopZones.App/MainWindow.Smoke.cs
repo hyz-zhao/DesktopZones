@@ -9,6 +9,12 @@ namespace DesktopZones.App;
 
 public partial class MainWindow
 {
+    private static string SmokeConfigFileName()
+    {
+        var args = Environment.GetCommandLineArgs();
+        return args.Contains("--smoke-refresh") ? "refresh-zones.json" : args.Contains("--smoke-resident") ? "resident-zones.json" : "zones.json";
+    }
+
     /// <summary>
     /// 独立冒烟入口：只用演示图标，配置写入程序目录下 smoke-output，不显示桌面浮层、不调用 Shell 写入。
     /// </summary>
@@ -16,11 +22,20 @@ public partial class MainWindow
     {
         var report = new List<string>();
         var output = Path.GetDirectoryName(_configPath)!;
-        var resident = Environment.GetCommandLineArgs().Contains("--smoke-resident");
+        var args = Environment.GetCommandLineArgs();
+        var resident = args.Contains("--smoke-resident");
+        var refresh = args.Contains("--smoke-refresh");
         Directory.CreateDirectory(output);
         try
         {
             Check(!ApplyDesktopButton.IsEnabled && !RestoreDesktopButton.IsEnabled, "自动冒烟禁止真实位置写入入口");
+            if (refresh)
+            {
+                await RunRefreshSmokeAsync(output, report);
+                File.WriteAllLines(Path.Combine(output, "refresh-result.txt"), report);
+                Application.Current.Shutdown(0);
+                return;
+            }
             if (resident)
             {
                 await RunResidentSmokeAsync(output, report);
@@ -140,7 +155,7 @@ public partial class MainWindow
         catch (Exception exception)
         {
             report.Add("FAIL: " + exception);
-            File.WriteAllLines(Path.Combine(output, resident ? "resident-result.txt" : "result.txt"), report);
+            File.WriteAllLines(Path.Combine(output, refresh ? "refresh-result.txt" : resident ? "resident-result.txt" : "result.txt"), report);
             Application.Current.Shutdown(1);
         }
 

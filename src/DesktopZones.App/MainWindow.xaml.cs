@@ -38,8 +38,7 @@ public partial class MainWindow : Window
         _demo = demo;
         _smoke = smoke;
         _configPath = smoke
-            ? Path.Combine(AppContext.BaseDirectory, "smoke-output",
-                Environment.GetCommandLineArgs().Contains("--smoke-resident") ? "resident-zones.json" : "zones.json")
+            ? Path.Combine(AppContext.BaseDirectory, "smoke-output", SmokeConfigFileName())
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "DesktopZones", demo ? "demo-zones.json" : "zones.json");
         InitializeComponent();
@@ -134,6 +133,13 @@ public partial class MainWindow : Window
                 Guard(ToggleBoxes);
             }
             StartTray();
+            if (!_demo)
+            {
+                StartDesktopWatch([
+                    Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                    Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
+                ], ReadSnapshotAsync);
+            }
         }
     }
 
@@ -169,20 +175,28 @@ public partial class MainWindow : Window
 
     private async void Scan_Click(object sender, RoutedEventArgs e)
     {
+        if (!IsEnabled || _closed) return;
         IsEnabled = false;
         SetStatus("正在只读扫描桌面图标…");
         try
         {
+            var revision = _desktopChangeRevision;
             var monitors = new DesktopMonitorEnumerator().Enumerate();
             var snapshot = _demo ? CreateDemoSnapshot() : await ReadSnapshotAsync();
             if (_closed)
             {
                 return;
             }
+            if (revision != _desktopChangeRevision)
+            {
+                ScheduleDesktopRefresh(DesktopChangeDelay);
+                SetStatus("扫描期间桌面又有变化，稍后会自动刷新。");
+                return;
+            }
 
             var selectedMonitorId = SelectedMonitor?.DeviceName;
             _monitors = monitors;
-            _snapshot = snapshot;
+            ApplyObservedSnapshot(snapshot);
             _coordinates = _demo ? default : DesktopIconCoordinateReader.Read();
             _refreshing = true;
             PreviewMonitor.ItemsSource = monitors;
@@ -201,10 +215,11 @@ public partial class MainWindow : Window
         finally
         {
             IsEnabled = true;
+            _desktopWatcher?.EnsureWatching();
         }
     }
 
-    private void RefreshAll(string? selectedId = null)
+    private void RefreshAll(string? selectedId = null, bool reloadEditor = true)
     {
         if (!_ready)
         {
@@ -219,8 +234,9 @@ public partial class MainWindow : Window
         ZoneList.ItemsSource = rows;
         ZoneList.SelectedItem = rows.FirstOrDefault(row => row.Zone.Id == selectedId) ?? rows.FirstOrDefault();
         _refreshing = false;
-        LoadEditor();
-        RefreshIconRows();
+        if (reloadEditor) LoadEditor();
+        else LoadZoneContents(SelectedZone);
+        RefreshIconRows(preserveSelection: !reloadEditor);
         RefreshPlan();
         UpdateTitle();
         if (_boxes is not null)
@@ -274,7 +290,7 @@ public partial class MainWindow : Window
         DrawPreview();
     }
 
-    private void RefreshIconRows()
+    private void RefreshIconRows(bool preserveSelection = false)
     {
         if (!_ready)
         {
@@ -293,7 +309,13 @@ public partial class MainWindow : Window
                 ownerId, counts[identity] == 1);
         }).Where(row => row.Name.Contains(search, StringComparison.OrdinalIgnoreCase)
             && (OnlyUngrouped.IsChecked != true || row.ZoneId is null)).ToArray();
+        var selected = preserveSelection ? IconGrid.SelectedItems.OfType<IconRow>().Where(row => row.IsUnique)
+            .Select(row => row.Identity).ToHashSet(StringComparer.Ordinal) : null;
         IconGrid.ItemsSource = rows;
+        if (selected is not null)
+        {
+            foreach (var row in rows.Where(row => row.IsUnique && selected.Contains(row.Identity))) IconGrid.SelectedItems.Add(row);
+        }
         SummaryText.Text = $"{(_demo ? "演示数据" : "桌面扫描")} · {_snapshot.Icons.Count} 个图标 · {_workspace.Zones.Count} 个区域";
     }
 
@@ -498,7 +520,7 @@ public partial class MainWindow : Window
         {
             service.BoundsCommitted += Box_BoundsCommitted;
             service.FilesDropped += Box_FilesDropped;
-            service.ItemReorderRequested += Box_ItemReorderRequested;
+            service.ItemPlacementRequested += Box_ItemPlacementRequested;
             service.ItemInvoked += Box_ItemInvoked;
             service.ItemRemovalRequested += Box_ItemRemovalRequested;
             service.ManageRequested += ShowManager;
@@ -510,7 +532,7 @@ public partial class MainWindow : Window
 
             _boxes = service;
             LayerButton.Content = "隐藏桌面收纳框";
-            SetStatus("桌面收纳框已显示：可拖入图标；在手动顺序下，拖动框内图标可排序。");
+            SetStatus("桌面收纳框已显示：可拖入桌面图标、跨框移动；在手动顺序下也可框内排序。");
         }
         catch
         {
@@ -567,7 +589,7 @@ public partial class MainWindow : Window
 
     private void UpdateTitle()
     {
-        Title = $"DesktopZones · {(_demo ? "演示数据" : "桌面收纳测试版")} 0.4.2{(_dirty ? " · 未保存" : "")}";
+        Title = $"DesktopZones · {(_demo ? "演示数据" : "桌面收纳测试版")} 0.5.0{(_dirty ? " · 未保存" : "")}";
         ConfigPathText.Text = (_loadFailed ? "配置异常，已禁止覆盖保存 | " : "配置：") + _configPath;
         UndoButton.IsEnabled = _undo.Count > 0;
         SaveButton.IsEnabled = !_loadFailed;
@@ -621,6 +643,7 @@ public partial class MainWindow : Window
     private void Window_Closed(object? sender, EventArgs e)
     {
         _closed = true;
+        StopDesktopWatch();
         _tray?.Dispose();
         _tray = null;
         StopLayer();
@@ -644,7 +667,7 @@ public partial class MainWindow : Window
     }
 
     private static bool IsExpected(Exception exception) => exception is ArgumentException or InvalidOperationException
-        or IOException or UnauthorizedAccessException or Win32Exception or DesktopZoneException or DesktopZoneLayoutException
+        or IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception or DesktopZoneException or DesktopZoneLayoutException
         or DesktopLayerException or ShellDesktopException or DesktopIconMovePlanException
         or System.Runtime.InteropServices.COMException or OverflowException;
 

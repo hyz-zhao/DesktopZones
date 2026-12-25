@@ -96,15 +96,28 @@ public partial class MainWindow
         }
     }
 
-    private void Box_ItemReorderRequested(object? sender, DesktopBoxItemReorderEventArgs args)
+    private void Box_ItemPlacementRequested(object? sender, DesktopBoxItemPlacementEventArgs args)
     {
         try
         {
-            SaveIconOrder(args.ZoneId, args.Identity, args.AnchorIdentity, args.InsertAfter);
+            if (args.SourceZoneId == args.TargetZoneId)
+            {
+                if (args.AnchorIdentity is not null) SaveIconOrder(args.SourceZoneId, args.Identity, args.AnchorIdentity, args.InsertAfter);
+                return;
+            }
+
+            var target = _workspace.GetZone(args.TargetZoneId);
+            CommitSavedEdit(target.Id, workspace =>
+            {
+                workspace.TransferIcon(args.SourceZoneId, target.Id, args.Identity, args.AnchorIdentity, args.InsertAfter);
+                return true;
+            });
+            ReportBoxFeedback(target.Id, "已移入并保存", $"已移入「{target.Title}」并保存。可撤销；原文件不动。");
         }
         catch (Exception exception) when (IsExpected(exception))
         {
-            ReportBoxFeedback(args.ZoneId, "未调整图标顺序", "原顺序不变：" + exception.Message, error: true);
+            var detail = args.SourceZoneId == args.TargetZoneId ? "原顺序不变：" : "原归属不变：";
+            ReportBoxFeedback(args.TargetZoneId, "未移动图标入口", detail + exception.Message, error: true);
         }
     }
 
