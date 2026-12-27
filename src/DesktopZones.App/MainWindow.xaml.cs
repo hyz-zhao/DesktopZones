@@ -54,15 +54,12 @@ public partial class MainWindow : Window
         IsEnabled = false;
         try
         {
-            _monitors = new DesktopMonitorEnumerator().Enumerate();
-            if (_monitors.Count == 0)
+            try { SetMonitorChoices(new DesktopMonitorEnumerator().Enumerate()); }
+            catch (Exception exception) when (IsExpected(exception))
             {
-                throw new InvalidOperationException("没有可用的显示器。");
+                // 即使显示器暂不可用，也必须先读入原配置，不能用默认区域替代。
+                SetStatus("正在等待显示器。" + exception.Message, true);
             }
-
-            PreviewMonitor.ItemsSource = _monitors;
-            ZoneMonitor.ItemsSource = _monitors;
-            PreviewMonitor.SelectedItem = _monitors.FirstOrDefault(monitor => monitor.IsPrimary) ?? _monitors[0];
             if (File.Exists(_configPath) && !_smoke)
             {
                 try
@@ -80,27 +77,25 @@ public partial class MainWindow : Window
                     MessageBox.Show(this, $"{exception.Message}\n\n为保护原配置，本次会话禁止保存。\n请备份或修复配置后重启。\n{_configPath}", "配置加载失败");
                 }
             }
-            else
+            else if (SelectedMonitor is not null)
             {
                 CreateInitialZones();
                 _dirty = true;
             }
+            else _needsDefaultZones = true;
 
             var snapshot = _demo ? CreateDemoSnapshot() : await ReadSnapshotAsync();
             if (_closed)
             {
                 return;
             }
-            _snapshot = snapshot;
+            if (!_demo) EnsureCompleteSnapshot(snapshot);
             _coordinates = _demo ? default : DesktopIconCoordinateReader.Read();
+            _snapshot = snapshot;
 
             if (_demo && (!File.Exists(_configPath) || _smoke))
             {
-                for (var index = 0; index < _snapshot.Icons.Count; index++)
-                {
-                    _workspace.AssignIcon(_workspace.Zones[index % _workspace.Zones.Count].Id,
-                        DesktopIconIdentityResolver.Resolve(_snapshot.Icons[index]));
-                }
+                AssignDemoIcons();
             }
 
             SetStatus(_demo
@@ -128,10 +123,6 @@ public partial class MainWindow : Window
         }
         else
         {
-            if (!_loadFailed && _monitors.Count > 0 && _workspace.Zones.Count > 0)
-            {
-                Guard(ToggleBoxes);
-            }
             StartTray();
             if (!_demo)
             {
@@ -139,7 +130,9 @@ public partial class MainWindow : Window
                     Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                     Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
                 ], ReadSnapshotAsync);
+                Guard(StartDesktopPowerWatch);
             }
+            Guard(() => StartBoxService(new DesktopBoxService(), showBoxes: !_loadFailed));
         }
     }
 
@@ -150,6 +143,16 @@ public partial class MainWindow : Window
             new DesktopZoneStyle(accentColorArgb: Palette[0]));
         _workspace.CreateZone("daily", "常用与灵感", monitor.DeviceName, DesktopBoxGeometry.DefaultBounds(monitor, 1),
             new DesktopZoneStyle(accentColorArgb: Palette[1]));
+    }
+
+    private void AssignDemoIcons()
+    {
+        if (_workspace.Zones.Count == 0) return;
+        for (var index = 0; index < _snapshot.Icons.Count; index++)
+        {
+            _workspace.AssignIcon(_workspace.Zones[index % _workspace.Zones.Count].Id,
+                DesktopIconIdentityResolver.Resolve(_snapshot.Icons[index]));
+        }
     }
 
     private static Task<DesktopSnapshot> ReadSnapshotAsync()
@@ -194,16 +197,11 @@ public partial class MainWindow : Window
                 return;
             }
 
-            var selectedMonitorId = SelectedMonitor?.DeviceName;
-            _monitors = monitors;
+            if (!_demo) EnsureCompleteSnapshot(snapshot);
+            var coordinates = _demo ? default : DesktopIconCoordinateReader.Read();
             ApplyObservedSnapshot(snapshot);
-            _coordinates = _demo ? default : DesktopIconCoordinateReader.Read();
-            _refreshing = true;
-            PreviewMonitor.ItemsSource = monitors;
-            ZoneMonitor.ItemsSource = monitors;
-            PreviewMonitor.SelectedItem = monitors.FirstOrDefault(monitor => monitor.DeviceName == selectedMonitorId)
-                ?? monitors.FirstOrDefault(monitor => monitor.IsPrimary) ?? monitors.FirstOrDefault();
-            _refreshing = false;
+            _coordinates = coordinates;
+            SetMonitorChoices(monitors);
             // 不因暂时扫描缺失就删除持久化归属；缺失图标由布局诊断提示。
             RefreshAll(SelectedZone?.Id);
             SetStatus($"已读取 {_snapshot.Icons.Count} 个{(_demo ? "演示" : "桌面")}图标。保留所有已有归属，不自动移动图标。");
@@ -230,7 +228,7 @@ public partial class MainWindow : Window
         _refreshing = true;
         var rows = _workspace.Zones.Select(zone => new ZoneRow(zone,
             zone.Title + (zone.IsLocked ? "  · 锁定" : ""),
-            $"{zone.IconIdentities.Count} 个图标 · {zone.MonitorId}")).ToArray();
+            $"{zone.IconIdentities.Count} 个图标 · {zone.MonitorId}" + (_monitors.Any(monitor => SameDisplay(monitor.DeviceName, zone.MonitorId)) ? "" : "（离线）"))).ToArray();
         ZoneList.ItemsSource = rows;
         ZoneList.SelectedItem = rows.FirstOrDefault(row => row.Zone.Id == selectedId) ?? rows.FirstOrDefault();
         _refreshing = false;
@@ -262,6 +260,8 @@ public partial class MainWindow : Window
             var definitions = CreateBoxes();
             var text = new List<string> { $"{definitions.Length} 个小收纳框 · {definitions.Sum(box => box.Items.Count)} 个入口 · 内容可滚动，不受首屏容量限制。" };
             text.AddRange(definitions.Select(box => $"{box.Zone.Title}：{box.Items.Count} 项，拖标题移动，拖右下角缩放。"));
+            text.AddRange(DesktopBoxPlacementPlanner.Plan(definitions, _monitors).Where(placement => placement.IsTemporary)
+                .Select(placement => $"{placement.Definition.Zone.Title}：原显示器离线，临时在 {placement.Monitor.DeviceName} 显示，保存位置不变。"));
             text.AddRange(definitions.SelectMany(box => box.Items.Where(entry => entry.Problem is not null)
                 .Select(entry => $"{box.Zone.Title}：{entry.Problem}")));
             text.Add("框内是同一文件的打开入口；原桌面图标保留。无需点击原生排版。");
@@ -327,11 +327,12 @@ public partial class MainWindow : Window
         if (zone is null)
         {
             ZoneTitle.Text = "";
+            SetEditorMonitorChoice(null);
             return;
         }
 
         ZoneTitle.Text = zone.Title;
-        ZoneMonitor.SelectedItem = _monitors.FirstOrDefault(monitor => monitor.DeviceName == zone.MonitorId);
+        SetEditorMonitorChoice(zone.MonitorId);
         ZoneX.Text = Percent(zone.Bounds.X);
         ZoneY.Text = Percent(zone.Bounds.Y);
         ZoneWidth.Text = Percent(zone.Bounds.Width);
@@ -345,25 +346,24 @@ public partial class MainWindow : Window
     private void Apply_Click(object sender, RoutedEventArgs e) => Guard(() =>
     {
         var zone = RequireZone();
-        var monitor = ZoneMonitor.SelectedItem as DesktopMonitorInfo
-            ?? throw new InvalidOperationException("请选择一个可用的显示器。");
+        var choice = ZoneMonitor.SelectedItem as ZoneMonitorChoice ?? throw new InvalidOperationException("请选择显示器。");
         var bounds = new NormalizedRect(ReadPercent(ZoneX), ReadPercent(ZoneY), ReadPercent(ZoneWidth), ReadPercent(ZoneHeight));
-        if (bounds.X < 0 || bounds.Y < 0 || bounds.Width < 0.03 || bounds.Height < 0.03
-            || bounds.X + bounds.Width > 1.000001 || bounds.Y + bounds.Height > 1.000001)
+        var monitorId = SameDisplay(choice.DeviceName, zone.MonitorId) ? zone.MonitorId : choice.DeviceName;
+        if (NearlyEqual(bounds, zone.Bounds) && monitorId == zone.MonitorId) bounds = zone.Bounds;
+        else
         {
-            throw new ArgumentException("区域需位于显示器内：位置不小于 0%，宽高不小于 3%，位置加尺寸不超过 100%。");
+            if (zone.IsLocked) throw new InvalidOperationException("区域已锁定。请先取消勾选锁定并更新设置，再修改位置或大小。");
+            var monitor = choice.Monitor ?? throw new InvalidOperationException("原显示器离线，位置不变。如需永久移动，请显式选择一台在线显示器。");
+            if (bounds.X < 0 || bounds.Y < 0 || bounds.Width < 0.03 || bounds.Height < 0.03
+                || bounds.X + bounds.Width > 1.000001 || bounds.Y + bounds.Height > 1.000001)
+                throw new ArgumentException("区域需位于显示器内：位置不小于 0%，宽高不小于 3%，位置加尺寸不超过 100%。");
+            bounds = DesktopBoxGeometry.ToNormalized(DesktopBoxGeometry.ClampToWorkArea(bounds.ToPixelRect(monitor.Bounds), monitor), monitor);
         }
-
-        if (zone.IsLocked && (!NearlyEqual(bounds, zone.Bounds) || monitor.DeviceName != zone.MonitorId))
-        {
-            throw new InvalidOperationException("区域已锁定。请先取消勾选锁定并更新设置，再修改位置或大小。");
-        }
-        bounds = DesktopBoxGeometry.ToNormalized(DesktopBoxGeometry.ClampToWorkArea(bounds.ToPixelRect(monitor.Bounds), monitor), monitor);
 
         var color = ColorBox.SelectedIndex >= 0 ? Palette[ColorBox.SelectedIndex] : zone.Style.AccentColorArgb;
         var style = new DesktopZoneStyle(zone.Style.Theme, color, zone.Style.BackgroundOpacity,
             zone.Style.BorderOpacity, zone.Style.CornerRadius, zone.Style.BorderThickness, zone.Style.TitleBarHeight);
-        var replacement = new DesktopZone(zone.Id, ZoneTitle.Text, monitor.DeviceName, bounds, style,
+        var replacement = new DesktopZone(zone.Id, ZoneTitle.Text, monitorId, bounds, style,
             new DesktopZoneLayoutOptions((DesktopZoneLayoutDirection)DirectionBox.SelectedIndex,
                 (DesktopZoneSortMode)SortBox.SelectedIndex, zone.Layout.Padding), zone.IconIdentities, LockBox.IsChecked == true, zone.IsCollapsed);
         Change(() => ReplaceZone(replacement), zone.Id);
@@ -504,43 +504,6 @@ public partial class MainWindow : Window
         _store.Save(_configPath, workspace);
     }
 
-    private void Layer_Click(object sender, RoutedEventArgs e) => Guard(ToggleBoxes);
-
-    private void ToggleBoxes()
-    {
-        if (_boxes is not null)
-        {
-            StopLayer();
-            SetStatus("已隐藏桌面收纳框，配置和文件均保留。");
-            return;
-        }
-
-        var service = new DesktopBoxService();
-        try
-        {
-            service.BoundsCommitted += Box_BoundsCommitted;
-            service.FilesDropped += Box_FilesDropped;
-            service.ItemPlacementRequested += Box_ItemPlacementRequested;
-            service.ItemInvoked += Box_ItemInvoked;
-            service.ItemRemovalRequested += Box_ItemRemovalRequested;
-            service.ManageRequested += ShowManager;
-            service.Start(CreateBoxes());
-            if (!service.IsAttached)
-            {
-                throw new InvalidOperationException(service.LastError ?? "未能挂载桌面浮层。");
-            }
-
-            _boxes = service;
-            LayerButton.Content = "隐藏桌面收纳框";
-            SetStatus("桌面收纳框已显示：可拖入桌面图标、跨框移动；在手动顺序下也可框内排序。");
-        }
-        catch
-        {
-            service.Dispose();
-            throw;
-        }
-    }
-
     private DesktopZoneVisual[] CreateVisuals()
     {
         return _workspace.Zones.Where(zone => !zone.IsCollapsed)
@@ -549,13 +512,6 @@ public partial class MainWindow : Window
             .Select(item => new DesktopZoneVisual(item.Zone.Id, item.Zone.Title,
                 item.Zone.Bounds.ToPixelRect(item.Monitor!.Bounds), AccentColor(item.Zone),
                 item.Zone.Style.BackgroundOpacity, item.Zone.Style.BorderOpacity, item.Zone.Style.CornerRadius)).ToArray();
-    }
-
-    private void StopLayer()
-    {
-        _boxes?.Dispose();
-        _boxes = null;
-        LayerButton.Content = "显示桌面收纳框";
     }
 
     private void ZoneList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -567,7 +523,7 @@ public partial class MainWindow : Window
 
         LoadEditor();
         var zone = SelectedZone;
-        var monitor = _monitors.FirstOrDefault(item => item.DeviceName == zone?.MonitorId);
+        var monitor = MonitorForPreview(zone?.MonitorId);
         if (monitor is not null)
         {
             PreviewMonitor.SelectedItem = monitor;
@@ -589,10 +545,11 @@ public partial class MainWindow : Window
 
     private void UpdateTitle()
     {
-        Title = $"DesktopZones · {(_demo ? "演示数据" : "桌面收纳测试版")} 0.5.0{(_dirty ? " · 未保存" : "")}";
+        Title = $"DesktopZones · {(_demo ? "演示数据" : "桌面收纳测试版")} 0.7.0{(_dirty ? " · 未保存" : "")}";
         ConfigPathText.Text = (_loadFailed ? "配置异常，已禁止覆盖保存 | " : "配置：") + _configPath;
         UndoButton.IsEnabled = _undo.Count > 0;
         SaveButton.IsEnabled = !_loadFailed;
+        ExportLayoutButton.IsEnabled = ImportLayoutButton.IsEnabled = !_loadFailed;
         ApplyDesktopButton.IsEnabled = !_demo && !_smoke && !_loadFailed;
         RestoreDesktopButton.IsEnabled = !_demo && !_smoke && File.Exists(RecoveryPath);
         RestoreDesktopButton.Visibility = File.Exists(RecoveryPath) ? Visibility.Visible : Visibility.Collapsed;
@@ -643,6 +600,7 @@ public partial class MainWindow : Window
     private void Window_Closed(object? sender, EventArgs e)
     {
         _closed = true;
+        StopDesktopPowerWatch();
         StopDesktopWatch();
         _tray?.Dispose();
         _tray = null;

@@ -26,7 +26,8 @@ public partial class DesktopBoxWindow : Window
     private bool _resizeGesture;
     private IReadOnlyList<DesktopBoxEntry>? _entries;
 
-    public DesktopBoxDefinition Definition { get; private set; }
+    internal DesktopBoxPlacement Placement { get; private set; }
+    public DesktopBoxDefinition Definition => Placement.Definition;
     public PixelRect PhysicalBounds => _bounds;
     public PixelRect? ActualPhysicalBounds => _handle != IntPtr.Zero && NativeMethods.GetWindowRect(_handle, out var rect)
         ? rect.ToPixelRect() : null;
@@ -35,40 +36,46 @@ public partial class DesktopBoxWindow : Window
     public double ScrollableHeight => Scroller.ScrollableHeight;
     public double VerticalOffset => Scroller.VerticalOffset;
     public bool IsManipulating => _gestureThumb is not null || _itemDrag is not null;
-    internal bool HasInteraction => IsManipulating || _itemPress is not null || _fileDragOver;
+    internal bool HasInteraction => IsManipulating || _itemPress?.Button.IsMouseCaptured == true || _fileDragOver;
     internal bool IsServiceClosing { get; set; }
     public event EventHandler<DesktopBoxBoundsChangedEventArgs>? BoundsCommitted;
     public event Action<string, DesktopBoxEntry>? ItemInvoked;
+    public event Action<string, DesktopBoxEntry>? ItemLocationRequested;
     public event Action<string, DesktopBoxEntry>? ItemRemovalRequested;
     public event Action<string>? ManageRequested;
 
-    internal DesktopBoxWindow(DesktopBoxDefinition definition, DesktopFileIconProvider iconProvider, Func<NativePoint, DesktopBoxWindow?> findBoxUnderPointer)
+    internal DesktopBoxWindow(DesktopBoxPlacement placement, DesktopFileIconProvider iconProvider, Func<NativePoint, DesktopBoxWindow?> findBoxUnderPointer)
     {
         _iconProvider = iconProvider;
         _findBoxUnderPointer = findBoxUnderPointer;
-        Definition = definition;
+        Placement = placement;
         InitializeComponent();
         SizeChanged += (_, _) => TitleText.MaxWidth = Math.Max(45, ActualWidth - 115);
-        IsVisibleChanged += (_, _) => { if (!IsVisible) CancelParticipantDrag(); };
-        UpdateBox(definition);
+        IsVisibleChanged += (_, _) => { if (!IsVisible) CancelDesktopInteraction(); };
+        UpdatePlacement(placement);
     }
 
-    public void UpdateBox(DesktopBoxDefinition definition)
+    internal void UpdatePlacement(DesktopBoxPlacement placement)
     {
+        var definition = placement.Definition;
         var itemsChanged = _entries is null || !_entries.SequenceEqual(definition.Items);
-        if (itemsChanged || Definition.Zone.Layout.SortMode != definition.Zone.Layout.SortMode
-            || Definition.Zone.Bounds != definition.Zone.Bounds || Definition.Monitor != definition.Monitor)
+        if (Placement.Monitor != placement.Monitor || Placement.Bounds != placement.Bounds
+            || Placement.IsTemporary != placement.IsTemporary || Definition.Zone.IsLocked != definition.Zone.IsLocked)
+        {
+            CancelDesktopInteraction();
+        }
+        else if (itemsChanged || Definition.Zone.Layout.SortMode != definition.Zone.Layout.SortMode)
         {
             CancelParticipantDrag();
         }
 
-        Definition = definition;
+        Placement = placement;
         var zone = definition.Zone;
         Title = $"DesktopZones Box - {zone.Title}";
-        TitleText.Text = zone.Title + (zone.IsLocked ? " · 锁定" : "");
+        TitleText.Text = zone.Title + (placement.IsTemporary ? " · 临时" : zone.IsLocked ? " · 锁定" : "");
         CountText.Text = $"{definition.Items.Count} 项";
-        MoveThumb.IsEnabled = !zone.IsLocked;
-        ResizeThumb.Visibility = zone.IsLocked ? Visibility.Hidden : Visibility.Visible;
+        MoveThumb.IsEnabled = !zone.IsLocked && !placement.IsTemporary;
+        ResizeThumb.Visibility = MoveThumb.IsEnabled ? Visibility.Visible : Visibility.Hidden;
         var argb = zone.Style.AccentColorArgb;
         Frame.BorderBrush = new SolidColorBrush(Color.FromArgb(185, (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb));
         if (itemsChanged)
@@ -81,10 +88,23 @@ public partial class DesktopBoxWindow : Window
 
         EmptyText.Visibility = definition.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateFooter();
-        if (!IsManipulating)
-        {
-            SetPhysicalBounds(DesktopBoxGeometry.ClampToWorkArea(zone.Bounds.ToPixelRect(definition.Monitor.Bounds), definition.Monitor));
-        }
+        if (!IsManipulating) SetPhysicalBounds(placement.Bounds);
+    }
+
+    internal void SuspendOnDesktop()
+    {
+        CancelDesktopInteraction();
+        if (IsVisible) Hide();
+    }
+
+    internal void CancelDesktopInteraction()
+    {
+        CancelParticipantDrag();
+        SetDropHint(false);
+        if (_gestureThumb is not { } thumb) return;
+        _gestureThumb = null;
+        thumb.CancelDrag();
+        _bounds = Placement.Bounds;
     }
 
     internal void ShowOnDesktop()
@@ -134,8 +154,8 @@ public partial class DesktopBoxWindow : Window
         _bounds = bounds;
         if (_handle == IntPtr.Zero)
         {
-            Width = bounds.Width / Definition.Monitor.DpiScaleX;
-            Height = bounds.Height / Definition.Monitor.DpiScaleY;
+            Width = bounds.Width / Placement.Monitor.DpiScaleX;
+            Height = bounds.Height / Placement.Monitor.DpiScaleY;
         }
         else CorrectPhysicalBounds();
     }
@@ -159,7 +179,7 @@ public partial class DesktopBoxWindow : Window
 
     private void BeginGesture(Thumb thumb, bool resize)
     {
-        if (Definition.Zone.IsLocked || !GetCursorPos(out _gestureCursor))
+        if (Definition.Zone.IsLocked || Placement.IsTemporary || !GetCursorPos(out _gestureCursor))
         {
             thumb.CancelDrag();
             return;
@@ -178,7 +198,7 @@ public partial class DesktopBoxWindow : Window
         var candidate = _resizeGesture
             ? _gestureBounds with { Width = _gestureBounds.Width + dx, Height = _gestureBounds.Height + dy }
             : _gestureBounds with { X = _gestureBounds.X + dx, Y = _gestureBounds.Y + dy };
-        SetPhysicalBounds(DesktopBoxGeometry.ClampToWorkArea(candidate, Definition.Monitor));
+        SetPhysicalBounds(DesktopBoxGeometry.ClampToWorkArea(candidate, Placement.Monitor));
     }
 
     private void Gesture_DragCompleted(object sender, DragCompletedEventArgs e)
@@ -188,8 +208,8 @@ public partial class DesktopBoxWindow : Window
         if (e.Canceled) SetPhysicalBounds(_gestureBounds);
         else if (_bounds != _gestureBounds)
         {
-            BoundsCommitted?.Invoke(this, new DesktopBoxBoundsChangedEventArgs(Definition.Zone.Id, Definition.Monitor.DeviceName,
-                DesktopBoxGeometry.ToNormalized(_bounds, Definition.Monitor)));
+            BoundsCommitted?.Invoke(this, new DesktopBoxBoundsChangedEventArgs(Definition.Zone.Id, Placement.Monitor.DeviceName,
+                DesktopBoxGeometry.ToNormalized(_bounds, Placement.Monitor)));
         }
     }
 
@@ -238,6 +258,12 @@ public partial class DesktopBoxWindow : Window
         if (((MenuItem)sender).DataContext is BoxItemView item) InvokeItem(item.Entry);
     }
 
+    private void Item_Locate_Click(object sender, RoutedEventArgs e)
+    {
+        if (((MenuItem)sender).DataContext is BoxItemView { CanLocate: true } item)
+            ItemLocationRequested?.Invoke(Definition.Zone.Id, item.Entry);
+    }
+
     private void Item_Remove_Click(object sender, RoutedEventArgs e)
     {
         if (((MenuItem)sender).DataContext is BoxItemView item) ItemRemovalRequested?.Invoke(Definition.Zone.Id, item.Entry);
@@ -253,7 +279,7 @@ public partial class DesktopBoxWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
-        CancelParticipantDrag();
+        CancelDesktopInteraction();
         _feedbackTimer?.Stop();
         _handle = IntPtr.Zero;
         base.OnClosed(e);
@@ -273,6 +299,7 @@ public partial class DesktopBoxWindow : Window
     {
         public string Name => Entry.DisplayName;
         public bool CanOpen => Entry.CanOpen;
+        public bool CanLocate => Entry.LocationPath is not null;
         public string Fallback => Image is not null ? "" : Entry.Problem is not null ? "?"
             : Entry.Icon?.Kind == Core.Desktop.DesktopIconKind.Folder ? "📁" : "▣";
         public string ToolTip => Entry.Problem ?? Entry.Icon?.FileSystemPath ?? Entry.Icon?.ParsingName ?? Entry.DisplayName;

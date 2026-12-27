@@ -120,6 +120,7 @@ public sealed class DesktopHostLocator
         }
 
         var clientScreenBounds = ReadClientScreenBounds(defViewHandle);
+        NativeMethods.GetWindowThreadProcessId(defViewHandle, out var viewProcessId);
 
         return new DesktopHostInfo(
             hostHandle,
@@ -130,7 +131,8 @@ public sealed class DesktopHostLocator
             defViewRect.ToPixelRect(),
             clientScreenBounds,
             NativeMethods.IsWindowVisible(hostHandle),
-            NativeMethods.IsWindowVisible(defViewHandle));
+            NativeMethods.IsWindowVisible(defViewHandle),
+            viewProcessId);
     }
 
     private static PixelRect ReadClientScreenBounds(IntPtr windowHandle)

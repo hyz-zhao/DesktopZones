@@ -17,6 +17,7 @@ internal static class ShellConstants
 
     public const uint FWF_AUTOARRANGE = 0x00000001;
     public const uint FWF_SNAPTOGRID = 0x00000004;
+    public const uint FWF_NOICONS = 0x00001000;
 
     public const uint SIGDN_NORMALDISPLAY = 0x00000000;
     public const uint SIGDN_DESKTOPABSOLUTEPARSING = 0x80028000;

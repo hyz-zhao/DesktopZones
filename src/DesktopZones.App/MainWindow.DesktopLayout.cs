@@ -29,7 +29,7 @@ public partial class MainWindow
 
         await RunDesktopOperationAsync(async () =>
         {
-            _monitors = new DesktopMonitorEnumerator().Enumerate();
+            SetMonitorChoices(new DesktopMonitorEnumerator().Enumerate());
             _coordinates = DesktopIconCoordinateReader.Read();
             _snapshot = await ReadSnapshotAsync();
             RefreshAll();
@@ -69,10 +69,10 @@ public partial class MainWindow
             _positionsApplied = result.Status == ShellDesktopMoveStatus.Applied;
             RefreshAll();
             var backgroundError = "";
-            if (_positionsApplied && _boxes is null)
+            if (_positionsApplied && !BoxesRequested)
             {
                 Layer_Click(this, new RoutedEventArgs());
-                if (_boxes is null)
+                if (_boxes?.IsAttached != true)
                 {
                     backgroundError = " 分区背景未能显示，请重新开启背景。";
                 }
@@ -94,7 +94,7 @@ public partial class MainWindow
         await RunDesktopOperationAsync(async () =>
         {
             var saved = _recoveryStore.Load(RecoveryPath);
-            _monitors = new DesktopMonitorEnumerator().Enumerate();
+            SetMonitorChoices(new DesktopMonitorEnumerator().Enumerate());
             var monitors = LayoutMonitors();
             var coordinates = DesktopIconCoordinateReader.Read();
             saved.EnsureSameDisplayEnvironment(coordinates, monitors);

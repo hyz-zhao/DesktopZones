@@ -14,7 +14,8 @@ public partial class App : Application
     {
         DesktopDpiAwareness.TryEnablePerMonitorV2();
         base.OnStartup(e);
-        var smoke = e.Args.Any(arg => arg is "--smoke-test" or "--smoke-read-only" or "--smoke-boxes" or "--smoke-resident" or "--smoke-refresh");
+        var smoke = e.Args.Any(arg => arg is "--smoke-test" or "--smoke-read-only" or "--smoke-boxes" or "--smoke-resident"
+            or "--smoke-refresh" or "--smoke-recovery" or "--smoke-layout-transfer");
         var demo = e.Args.Contains("--demo") || (smoke && !e.Args.Contains("--smoke-read-only"));
         if (!smoke)
         {

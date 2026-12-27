@@ -15,4 +15,11 @@ public sealed class ShellDesktopSnapshotReader
         using var session = ShellDesktopViewSession.Open();
         return session.ReadSnapshot();
     }
+
+    /// <summary>只读取视图标志和 QueryInterface 结果；不调用隐藏、过滤或删除方法。</summary>
+    public DesktopIconVisibilityCapabilities ReadVisibilityCapabilities()
+    {
+        using var session = ShellDesktopViewSession.Open();
+        return session.ReadVisibilityCapabilities();
+    }
 }

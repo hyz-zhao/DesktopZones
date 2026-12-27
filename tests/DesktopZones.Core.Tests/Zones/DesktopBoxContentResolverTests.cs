@@ -26,6 +26,40 @@ public sealed class DesktopBoxContentResolverTests
         var entries = DesktopBoxContentResolver.Resolve(Zone(["display:missing", duplicateIdentity]), [duplicate, duplicate with { Index = 1 }]);
         Assert.Equal(2, entries.Count);
         Assert.All(entries, entry => { Assert.False(entry.CanOpen); Assert.NotNull(entry.Problem); });
+        Assert.All(entries, entry => Assert.Null(entry.LocationPath));
+    }
+
+    [Theory]
+    [InlineData(DesktopIconKind.File, "资料.docx")]
+    [InlineData(DesktopIconKind.Folder, "项目资料")]
+    [InlineData(DesktopIconKind.Shortcut, "浏览器.lnk")]
+    public void Location_UsesTheOriginalFileSystemEntryNotItsParsingTarget(DesktopIconKind kind, string name)
+    {
+        var path = Path.Combine(Path.GetTempPath(), "DesktopZones", name);
+        var entry = new DesktopBoxEntry("test", Icon(0, name) with { Kind = kind, FileSystemPath = path, ParsingName = "not-this-item" }, null);
+
+        Assert.Equal(path, entry.LocationPath);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("relative-file.lnk")]
+    [InlineData("shell:desktop")]
+    public void Location_DoesNotUseRelativeOrVirtualPaths(string? path)
+    {
+        var entry = new DesktopBoxEntry("test", Icon(0, "系统项目") with { FileSystemPath = path }, null);
+
+        Assert.True(entry.CanOpen);
+        Assert.Null(entry.LocationPath);
+    }
+
+    [Fact]
+    public void Location_DoesNotTryToSelectAFileSystemRoot()
+    {
+        var root = Path.GetPathRoot(Path.GetTempPath());
+        var entry = new DesktopBoxEntry("test", Icon(0, "根目录") with { FileSystemPath = root }, null);
+
+        Assert.Null(entry.LocationPath);
     }
 
     [Fact]

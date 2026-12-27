@@ -105,7 +105,7 @@ public partial class DesktopBoxWindow
         var transferTarget = _dragSource is not null && _dragSource != this;
         var sorting = _dragSource == this;
         DropOutline.Visibility = _fileDragOver || transferTarget ? Visibility.Visible : Visibility.Collapsed;
-        var defaultLabel = ItemCount == 0 ? "拖入桌面图标"
+        var defaultLabel = Placement.IsTemporary ? "原显示器离线 · 临时显示" : ItemCount == 0 ? "拖入桌面图标"
             : canReorder ? "拖动排序或跨框移动" : "自动排序 · 可拖到其他框";
         FooterText.Text = _fileDragOver ? "松开添加入口 · 原图标保留"
             : transferTarget ? "松开移入此框 · 不移动文件"
@@ -113,7 +113,9 @@ public partial class DesktopBoxWindow
             : _itemDrag is not null ? "拖到其他框 · Esc 取消" : _feedback?.Label ?? defaultLabel;
         FooterText.ToolTip = _fileDragOver ? "只保存归属，不移动文件"
             : sorting && !canReorder ? ManualOrderHint
-            : _feedback?.Detail ?? "在收纳框的图标区松开；拖到所有框之外后松手可取消。";
+            : _feedback?.Detail ?? (Placement.IsTemporary
+                ? "原显示器重新连接后回到保存位置；可整理图标，但不能拖动或缩放这个临时框。"
+                : "在收纳框的图标区松开；拖到所有框之外后松手可取消。");
         FooterText.Foreground = _fileDragOver || _itemDrag is not null || transferTarget ? FooterSuccess : _feedback is { Error: true } ? FooterError
             : _feedback is not null ? FooterSuccess : FooterNormal;
     }

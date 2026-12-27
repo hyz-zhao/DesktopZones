@@ -14,4 +14,5 @@ public sealed record DesktopHostInfo(
     PixelRect DefViewWindowBounds,
     PixelRect DefViewClientScreenBounds,
     bool HostVisible,
-    bool DefViewVisible);
+    bool DefViewVisible,
+    uint ViewProcessId = 0);

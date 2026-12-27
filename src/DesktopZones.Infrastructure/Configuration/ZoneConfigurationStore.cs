@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -13,6 +14,7 @@ namespace DesktopZones.Infrastructure.Configuration;
 public sealed class ZoneConfigurationStore
 {
     public const int CurrentSchemaVersion = 1;
+    private const int MaxConfigurationBytes = 4 * 1024 * 1024;
 
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -30,14 +32,16 @@ public sealed class ZoneConfigurationStore
     {
         needsCompactLayout = false;
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        if (new FileInfo(path).Length > 4 * 1024 * 1024)
+        using var stream = File.OpenRead(path);
+        if (stream.Length > MaxConfigurationBytes)
         {
             throw new InvalidDataException("区域配置超过 4 MB，已拒绝加载。");
         }
 
         try
         {
-            var document = JsonSerializer.Deserialize<ConfigurationDocument>(File.ReadAllText(path), Options)
+            using var reader = new StreamReader(stream);
+            var document = JsonSerializer.Deserialize<ConfigurationDocument>(reader.ReadToEnd(), Options)
                 ?? throw new InvalidDataException("区域配置不能为空。");
             if (document.SchemaVersion != CurrentSchemaVersion)
             {
@@ -62,7 +66,7 @@ public sealed class ZoneConfigurationStore
         }
     }
 
-    public void Save(string path, DesktopZoneWorkspace workspace)
+    public void Save(string path, DesktopZoneWorkspace workspace, bool keepBackup = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(workspace);
@@ -70,6 +74,10 @@ public sealed class ZoneConfigurationStore
             CurrentSchemaVersion,
             workspace.Zones.Select(ZoneData.FromZone).ToArray(), BoxLayoutVersion: 1);
         var json = JsonSerializer.Serialize(document, Options) + "\n";
+        if (Encoding.UTF8.GetByteCount(json) > MaxConfigurationBytes)
+        {
+            throw new InvalidDataException("区域配置超过 4 MB，未保存。");
+        }
         var fullPath = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
         var temporaryPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -78,7 +86,7 @@ public sealed class ZoneConfigurationStore
             File.WriteAllText(temporaryPath, json, new System.Text.UTF8Encoding(false));
             if (File.Exists(fullPath))
             {
-                File.Replace(temporaryPath, fullPath, fullPath + ".bak");
+                File.Replace(temporaryPath, fullPath, keepBackup ? fullPath + ".bak" : null);
             }
             else
             {

@@ -15,7 +15,8 @@ public partial class MainWindow
     private bool _automaticScanRunning;
     private bool _renameBatchIncomplete;
     private int _desktopChangeRevision;
-    private bool _autoRefreshRetried;
+    private int _autoRefreshRetries;
+    private bool _recoveringDesktop;
 
     private void StartDesktopWatch(IEnumerable<string> directories, Func<Task<DesktopSnapshot>> readSnapshot)
     {
@@ -28,7 +29,7 @@ public partial class MainWindow
     private void OnDesktopFolderChanged(DesktopPathRename? rename, bool missedEvents)
     {
         _desktopChangeRevision++;
-        _autoRefreshRetried = false;
+        _autoRefreshRetries = 0;
         if (missedEvents || _pendingDesktopRenames.Count >= 256)
         {
             _renameBatchIncomplete = true;
@@ -46,13 +47,22 @@ public partial class MainWindow
         timer.Start();
     }
 
+    private void ScheduleEnvironmentScan()
+    {
+        if (_desktopRefreshTimer is null) return;
+        _recoveringDesktop = true;
+        _desktopChangeRevision++;
+        _autoRefreshRetries = 0;
+        ScheduleDesktopRefresh(DesktopChangeDelay);
+    }
+
     private bool CanRefreshDesktop => _ready && !_closed && IsEnabled && !_desktopBusy && !_exitRequested
-        && _iconPicker is null && _dragOriginal is null && _boxes?.IsInteracting != true;
+        && _iconPicker is null && !_layoutDialogOpen && _dragOriginal is null && _boxes?.IsInteracting != true && _boxes?.DesktopAvailable != false;
 
     private async Task RefreshDesktopAutomaticallyAsync(Func<Task<DesktopSnapshot>> readSnapshot)
     {
         _desktopRefreshTimer?.Stop();
-        if (_closed || _automaticScanRunning) return;
+        if (_closed || _automaticScanRunning || _boxes is { DesktopAvailable: false }) return;
         if (!CanRefreshDesktop)
         {
             ScheduleDesktopRefresh(DesktopChangeDelay);
@@ -74,12 +84,12 @@ public partial class MainWindow
                 return;
             }
 
-            if (snapshot.DesktopWindowHandle == 0 || snapshot.Icons.Count != snapshot.ItemCount)
-                throw new InvalidDataException("Explorer 本次没有返回完整的桌面图标。");
+            EnsureCompleteSnapshot(snapshot);
 
             var coordinates = _demo ? default : DesktopIconCoordinateReader.Read();
             var followedRename = ApplyObservedSnapshot(snapshot);
             _coordinates = coordinates;
+            _recoveringDesktop = false;
             RefreshAll(reloadEditor: false);
             SetStatus($"桌面已自动刷新 · {snapshot.Icons.Count} 个图标。" + (followedRename ? "已跟随重命名，保留原归属与顺序。" : "已有归属保留。"));
         }
@@ -87,17 +97,28 @@ public partial class MainWindow
         {
             if (_closed) return;
             if (revision != _desktopChangeRevision) ScheduleDesktopRefresh(DesktopChangeDelay);
-            else if (!_autoRefreshRetried)
+            else if (_autoRefreshRetries < (_recoveringDesktop ? 3 : 1))
             {
-                _autoRefreshRetried = true;
-                ScheduleDesktopRefresh(TimeSpan.FromSeconds(1.5));
+                // Explorer 窗口出现时 Shell 视图可能还没准备好；短时退避，不持续刷屏或并发读取。
+                ScheduleDesktopRefresh(TimeSpan.FromSeconds(1.5 * (1 << _autoRefreshRetries)));
+                _autoRefreshRetries++;
             }
-            else SetStatus("桌面自动刷新失败，保留上次结果。可以点「重新扫描桌面」重试。" + exception.Message, true);
+            else
+            {
+                _recoveringDesktop = false;
+                SetStatus("桌面自动刷新失败，保留上次结果。可以点「重新扫描桌面」重试。" + exception.Message, true);
+            }
         }
         finally
         {
             _automaticScanRunning = false;
         }
+    }
+
+    private static void EnsureCompleteSnapshot(DesktopSnapshot snapshot)
+    {
+        if (snapshot.DesktopWindowHandle == 0 || snapshot.Icons.Count != snapshot.ItemCount)
+            throw new InvalidDataException("Explorer 本次没有返回完整的桌面图标。");
     }
 
     private bool ApplyObservedSnapshot(DesktopSnapshot snapshot)

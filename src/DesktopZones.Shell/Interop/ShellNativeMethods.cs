@@ -29,6 +29,12 @@ internal static class ShellNativeMethods
     [DllImport("shell32.dll", ExactSpelling = true)]
     public static extern uint ILGetSize(IntPtr pidl);
 
+    [DllImport("shell32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    public static extern int SHParseDisplayName(string name, IntPtr bindContext, out IntPtr item, uint requestedAttributes, IntPtr attributes);
+
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    public static extern int SHOpenFolderAndSelectItems(IntPtr folderOrItem, uint count, IntPtr items, uint flags);
+
     public static IntPtr AllocateVariantInt32(int value)
     {
         var pointer = AllocateEmptyVariant();

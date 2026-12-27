@@ -102,6 +102,9 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     internal static extern IntPtr WindowFromPoint(NativePoint point);
 
+    [DllImport("user32.dll")]
+    internal static extern uint GetWindowThreadProcessId(IntPtr windowHandle, out uint processId);
+
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool GetWindowRect(IntPtr windowHandle, out NativeRect rect);

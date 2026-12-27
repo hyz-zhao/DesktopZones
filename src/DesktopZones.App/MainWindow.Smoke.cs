@@ -4,6 +4,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DesktopZones.Core.Zones;
+using DesktopZones.Shell;
 
 namespace DesktopZones.App;
 
@@ -12,11 +13,14 @@ public partial class MainWindow
     private static string SmokeConfigFileName()
     {
         var args = Environment.GetCommandLineArgs();
-        return args.Contains("--smoke-refresh") ? "refresh-zones.json" : args.Contains("--smoke-resident") ? "resident-zones.json" : "zones.json";
+        if (args.Contains("--smoke-layout-transfer")) return "layout-transfer-zones.json";
+        if (args.Contains("--smoke-recovery")) return "recovery-zones.json";
+        if (args.Contains("--smoke-refresh")) return "refresh-zones.json";
+        return args.Contains("--smoke-resident") ? "resident-zones.json" : "zones.json";
     }
 
     /// <summary>
-    /// 独立冒烟入口：只用演示图标，配置写入程序目录下 smoke-output，不显示桌面浮层、不调用 Shell 写入。
+    /// 独立冒烟入口：配置写入程序目录下 smoke-output；测试窗口使用演示图标，不调用 Shell 写入。
     /// </summary>
     private async Task RunSmokeTestAsync()
     {
@@ -25,10 +29,27 @@ public partial class MainWindow
         var args = Environment.GetCommandLineArgs();
         var resident = args.Contains("--smoke-resident");
         var refresh = args.Contains("--smoke-refresh");
+        var recovery = args.Contains("--smoke-recovery");
+        var transfer = args.Contains("--smoke-layout-transfer");
+        var file = transfer ? "layout-transfer-result.txt" : recovery ? "recovery-result.txt" : refresh ? "refresh-result.txt" : resident ? "resident-result.txt" : "result.txt";
         Directory.CreateDirectory(output);
         try
         {
             Check(!ApplyDesktopButton.IsEnabled && !RestoreDesktopButton.IsEnabled, "自动冒烟禁止真实位置写入入口");
+            if (transfer)
+            {
+                await RunLayoutTransferSmokeAsync(output, report);
+                File.WriteAllLines(Path.Combine(output, file), report);
+                Application.Current.Shutdown(0);
+                return;
+            }
+            if (recovery)
+            {
+                await RunRecoverySmokeAsync(output, report);
+                File.WriteAllLines(Path.Combine(output, "recovery-result.txt"), report);
+                Application.Current.Shutdown(0);
+                return;
+            }
             if (refresh)
             {
                 await RunRefreshSmokeAsync(output, report);
@@ -52,6 +73,10 @@ public partial class MainWindow
                 Check(_plan is not null, "真实显示器与 Shell 图标间距的预览计算");
                 Check(CreateVisuals().Length == 2, "真实显示器区域视觉模型转换");
                 report.Add($"PASS: {_snapshot.Icons.Count} icons, {_monitors.Count} monitors, no Shell writes");
+                var capabilities = await RunShellAsync(() => new ShellDesktopSnapshotReader().ReadVisibilityCapabilities());
+                var flags = capabilities.FolderFlags is { } value ? $"0x{value:X8}" : "unknown";
+                report.Add($"PASS: read-only visibility probe: FolderFlags={flags}, FWF_NOICONS={capabilities.NoIconsFlagSet?.ToString() ?? "unknown"}, "
+                    + $"IShellFolderView=0x{capabilities.ShellFolderViewResult:X8}, IFolderFilterSite=0x{capabilities.FolderFilterSiteResult:X8}");
                 File.WriteAllLines(Path.Combine(output, "read-only-result.txt"), report);
                 Application.Current.Shutdown(0);
                 return;
@@ -155,7 +180,7 @@ public partial class MainWindow
         catch (Exception exception)
         {
             report.Add("FAIL: " + exception);
-            File.WriteAllLines(Path.Combine(output, refresh ? "refresh-result.txt" : resident ? "resident-result.txt" : "result.txt"), report);
+            File.WriteAllLines(Path.Combine(output, file), report);
             Application.Current.Shutdown(1);
         }
 

@@ -55,6 +55,18 @@ internal sealed class DesktopFolderWatcher(Dispatcher dispatcher, IEnumerable<st
     public void Dispose()
     {
         _disposed = true;
+        ClearWatchers();
+    }
+
+    public void Reconnect()
+    {
+        if (_disposed) return;
+        ClearWatchers();
+        EnsureWatching();
+    }
+
+    private void ClearWatchers()
+    {
         foreach (var watcher in _watchers.Values) watcher.Dispose();
         _watchers.Clear();
     }

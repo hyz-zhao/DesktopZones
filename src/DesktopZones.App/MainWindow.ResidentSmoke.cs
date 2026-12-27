@@ -93,10 +93,14 @@ public partial class MainWindow
         var item = FindVisual<Button>(target).First(button => button.Style == target.FindResource("ItemButton"));
         var menu = item.ContextMenu;
         menu.PlacementTarget = item;
-        var open = (MenuItem)menu.Items[0];
+        var commands = menu.Items.OfType<MenuItem>().ToArray();
+        var open = commands.Single(command => Equals(command.Header, "打开"));
         open.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         Check(StatusText.Text == "演示入口：测试资料", "管理窗口隐藏时，框内菜单仍能触发打开事件");
-        var remove = (MenuItem)menu.Items[1];
+        var locate = commands.Single(command => Equals(command.Header, "打开所在位置"));
+        locate.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Check(StatusText.Text == "演示定位：测试资料" && target.ItemCount == 2, "可从框内右键请求定位原项目，不改布局或执行演示文件");
+        var remove = commands.Single(command => Equals(command.Header, "移出收纳框"));
         remove.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         Check(target.ItemCount == 1 && _store.Load(_configPath).GetZone("daily").IconIdentities.SequenceEqual([shortcutId]),
             "右键移出入口后自动保存");
@@ -106,9 +110,13 @@ public partial class MainWindow
 
         ShowManager();
         Check(IsVisible && _boxes == service && target.IsVisible, "重开管理窗口时复用现有收纳框");
+        await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+        var locateInManager = FindVisual<Button>(ZoneContentsList).Single(button => Equals(button.Content, "所在位置"));
+        locateInManager.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(StatusText.Text == "演示定位：测试快捷方式", "区域内容中的定位按钮使用同一条定位路径");
         Close();
         ToggleBoxesFromTray();
-        Check(!IsVisible && _boxes is null && !target.IsVisible, "可在管理窗口隐藏时通过托盘隐藏收纳框");
+        Check(!IsVisible && !BoxesRequested && service.Windows.Count == 0 && !target.IsVisible, "可在管理窗口隐藏时通过托盘隐藏收纳框");
         ToggleBoxesFromTray();
         Check(!IsVisible && _boxes is { IsAttached: true }, "托盘重新显示收纳框不必打开管理窗口");
 

@@ -75,6 +75,11 @@ public partial class MainWindow
         if (((FrameworkElement)sender).DataContext is ZoneContentRow row) Box_ItemInvoked(row.ZoneId, row.Entry);
     }
 
+    private void LocateZoneEntry_Click(object sender, RoutedEventArgs e)
+    {
+        if (((FrameworkElement)sender).DataContext is ZoneContentRow row) Box_ItemLocationRequested(row.ZoneId, row.Entry);
+    }
+
     private void RemoveZoneEntry_Click(object sender, RoutedEventArgs e)
     {
         if (((FrameworkElement)sender).DataContext is ZoneContentRow { CanRemove: true } row) Box_ItemRemovalRequested(row.ZoneId, row.Entry);
@@ -135,6 +140,7 @@ public partial class MainWindow
         public DesktopIcon? Icon => Entry.Icon;
         public string Name => Entry.DisplayName;
         public bool CanOpen => Entry.CanOpen;
+        public bool CanLocate => Entry.LocationPath is not null;
         public string Description => Icon is not null ? $"{DesktopIconLabels.Kind(Icon.Kind)} · {DesktopIconLabels.Location(Icon)}"
             : Entry.Problem ?? "图标不可用";
         public string Detail => Icon is not null ? $"{Name}\n{DesktopIconLabels.Source(Icon)}" : $"{Description}\n{Entry.Identity}";

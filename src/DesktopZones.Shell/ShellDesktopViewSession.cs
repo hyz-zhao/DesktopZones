@@ -76,6 +76,30 @@ internal sealed class ShellDesktopViewSession : IDisposable
             warnings);
     }
 
+    public DesktopIconVisibilityCapabilities ReadVisibilityCapabilities()
+    {
+        EnsureNotDisposed();
+        var view = IntPtr.Zero;
+        try
+        {
+            var browser = _shellBrowser ?? throw new InvalidOperationException("桌面 Shell 浏览器尚未初始化。");
+            ThrowIfFailed(browser.QueryActiveShellView(out view), "IShellBrowser.QueryActiveShellView");
+            if (view == IntPtr.Zero) throw new ShellDesktopException("IShellBrowser.QueryActiveShellView", ShellConstants.E_POINTER);
+
+            uint? flags = _folderView2 is { } folderView && folderView.GetCurrentFolderFlags(out var value) == ShellConstants.S_OK ? value : null;
+            return new DesktopIconVisibilityCapabilities(flags, QueryCapability(view, ShellGuids.IID_IShellFolderView),
+                QueryCapability(view, ShellGuids.IID_IFolderFilterSite));
+        }
+        finally { ReleasePointer(ref view); }
+
+        static int QueryCapability(IntPtr source, Guid id)
+        {
+            var result = Marshal.QueryInterface(source, ref id, out var capability);
+            ReleasePointer(ref capability);
+            return result;
+        }
+    }
+
     /// <summary>
     /// 仅通过 IFolderView.SelectAndPositionItems 调整 Shell 图标显示位置。
     /// 调用前会按当前视图重新获取 PIDL 并校验每个图标身份；任一失败时不会调用写入。

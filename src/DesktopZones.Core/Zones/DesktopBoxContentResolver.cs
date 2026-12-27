@@ -39,4 +39,8 @@ public sealed record DesktopBoxEntry(string Identity, DesktopIcon? Icon, string?
     public string DisplayName => Icon?.DisplayName ?? "失效图标";
     public bool CanOpen => Problem is null && Icon is not null
         && (!string.IsNullOrWhiteSpace(Icon.FileSystemPath) || !string.IsNullOrWhiteSpace(Icon.ParsingName));
+
+    // 快捷方式以自身的路径定位，不使用 ParsingName 或猜测其目标。
+    public string? LocationPath => Problem is null && Icon?.FileSystemPath is { Length: > 0 } path && Path.IsPathFullyQualified(path)
+        && !string.IsNullOrEmpty(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path))) ? path : null;
 }

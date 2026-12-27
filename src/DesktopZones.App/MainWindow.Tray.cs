@@ -12,7 +12,7 @@ public partial class MainWindow
         try
         {
             _tray = new DesktopTrayIcon(() => ShowManager(), ToggleBoxesFromTray,
-                () => Dispatcher.InvokeAsync(RequestExit), () => (IsEnabled && _ready && !_desktopBusy && _iconPicker is null, _boxes is not null));
+                () => Dispatcher.InvokeAsync(RequestExit), () => (IsEnabled && _ready && !_desktopBusy && !_layoutDialogOpen && _iconPicker is null, BoxesRequested));
         }
         catch (Exception exception) when (IsExpected(exception))
         {
@@ -22,7 +22,7 @@ public partial class MainWindow
 
     private void ShowManager(string? zoneId = null)
     {
-        if (_closed) return;
+        if (_closed || _layoutDialogOpen) return;
         if (_iconPicker is { IsVisible: true })
         {
             _iconPicker.Activate();
@@ -36,7 +36,7 @@ public partial class MainWindow
 
     private void ToggleBoxesFromTray()
     {
-        if (!IsEnabled || !_ready || _desktopBusy || _iconPicker is not null) return;
+        if (!IsEnabled || !_ready || _desktopBusy || _layoutDialogOpen || _iconPicker is not null) return;
         try
         {
             ToggleBoxes();
@@ -50,7 +50,7 @@ public partial class MainWindow
 
     private void RequestExit()
     {
-        if (_exitRequested || _closed) return;
+        if (_exitRequested || _closed || _layoutDialogOpen) return;
         if (_iconPicker is not null)
         {
             _iconPicker.Activate();

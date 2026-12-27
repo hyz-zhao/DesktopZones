@@ -67,7 +67,7 @@ public partial class MainWindow
         {
             var moved = new DesktopZone(box.Id, box.Title, secondary.DeviceName, DesktopBoxGeometry.DefaultBounds(secondary, 0),
                 iconIdentities: box.IconIdentities);
-            service.UpdateBoxes([new DesktopBoxDefinition(moved, secondary, DesktopBoxContentResolver.Resolve(moved, samples))]);
+            service.UpdateBoxes([new DesktopBoxDefinition(moved, DesktopBoxContentResolver.Resolve(moved, samples))]);
             await Task.Delay(1250);
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             var expected = window.PhysicalBounds;

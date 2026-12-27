@@ -17,17 +17,20 @@ public partial class MainWindow
 
     private void DrawPreview()
     {
-        if (!_ready || SelectedMonitor is not { } monitor) return;
+        if (!_ready) return;
         PreviewCanvas.Children.Clear();
+        if (SelectedMonitor is not { } monitor) return;
         PreviewCanvas.Width = monitor.Bounds.Width;
         PreviewCanvas.Height = monitor.Bounds.Height;
         var unit = monitor.Bounds.Width / 1100.0;
         var selectedId = SelectedZone?.Id;
-        foreach (var zone in _workspace.Zones.Where(zone => zone.MonitorId == monitor.DeviceName))
+        foreach (var placement in DesktopBoxPlacementPlanner.Plan(CreateBoxes(), _monitors).Where(item => item.Monitor == monitor))
         {
-            var bounds = zone.Bounds.ToPixelRect(monitor.Bounds);
+            var zone = placement.Definition.Zone;
+            var bounds = placement.Bounds;
             var color = AccentColor(zone);
-            var entries = DesktopBoxContentResolver.Resolve(zone, _snapshot.Icons);
+            var entries = placement.Definition.Items;
+            var canMove = !placement.IsTemporary && !zone.IsLocked;
             var box = new Border
             {
                 Width = Math.Max(1, bounds.Width), Height = Math.Max(1, bounds.Height),
@@ -35,14 +38,15 @@ public partial class MainWindow
                 BorderBrush = new SolidColorBrush(color),
                 BorderThickness = new Thickness((zone.Id == selectedId ? 3 : 1.3) * unit),
                 CornerRadius = new CornerRadius(12 * unit), ClipToBounds = true,
-                Cursor = zone.IsLocked ? Cursors.Arrow : Cursors.SizeAll,
-                ToolTip = $"{zone.Title} · {entries.Count} 项 · 桌面小框内可滚动",
+                Cursor = canMove ? Cursors.SizeAll : Cursors.Arrow,
+                ToolTip = placement.IsTemporary ? "原显示器离线；这里只是临时位置，不会保存。"
+                    : $"{zone.Title} · {entries.Count} 项 · 桌面小框内可滚动",
             };
             var content = new Canvas { ClipToBounds = true, IsHitTestVisible = false };
             box.Child = content;
             content.Children.Add(new TextBlock
             {
-                Text = zone.Title + $" · {entries.Count}" + (zone.IsLocked ? " [锁定]" : ""),
+                Text = zone.Title + $" · {entries.Count}" + (placement.IsTemporary ? " [临时]" : zone.IsLocked ? " [锁定]" : ""),
                 Foreground = Brushes.White, FontSize = 18 * unit, FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(10 * unit, 5 * unit, 0, 0),
                 MaxWidth = Math.Max(1, bounds.Width - 24 * unit), TextTrimming = TextTrimming.CharacterEllipsis,
@@ -85,7 +89,7 @@ public partial class MainWindow
             Canvas.SetLeft(box, bounds.X - monitor.Bounds.X);
             Canvas.SetTop(box, bounds.Y - monitor.Bounds.Y);
             PreviewCanvas.Children.Add(box);
-            if (zone.Id == selectedId && !zone.IsLocked)
+            if (zone.Id == selectedId && canMove)
             {
                 var grip = new Border
                 {
@@ -109,6 +113,11 @@ public partial class MainWindow
         var zone = _workspace.GetZone(zoneId);
         ZoneList.SelectedItem = ((IEnumerable<ZoneRow>)ZoneList.ItemsSource).First(row => row.Zone.Id == zoneId);
         args.Handled = true;
+        if (!SameDisplay(SelectedMonitor?.DeviceName, zone.MonitorId))
+        {
+            SetStatus("原显示器离线；临时框的位置不会写入配置。");
+            return;
+        }
         if (zone.IsLocked)
         {
             SetStatus("区域已锁定，请先在右侧解除锁定并更新设置。");
@@ -162,6 +171,7 @@ public partial class MainWindow
 
     private void FinishDrag()
     {
+        _boxes?.RefreshEnvironment();
         if (_dragOriginal is not { } original || _dragBefore is not { } before)
         {
             return;
@@ -183,7 +193,7 @@ public partial class MainWindow
 
     private void PreviewCanvas_LostMouseCapture(object sender, MouseEventArgs e) => CancelDrag();
 
-    private void CancelDrag()
+    private void CancelDrag(bool refresh = true)
     {
         if (_dragBefore is not { } before)
         {
@@ -195,7 +205,7 @@ public partial class MainWindow
         _dragBefore = null;
         _workspace = new DesktopZoneWorkspace(before);
         PreviewCanvas.ReleaseMouseCapture();
-        RefreshAll(id);
+        if (refresh) RefreshAll(id);
     }
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)

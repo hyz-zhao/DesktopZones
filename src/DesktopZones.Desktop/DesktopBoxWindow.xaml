@@ -61,6 +61,8 @@
                                     <Button.ContextMenu>
                                         <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
                                             <MenuItem Header="打开" IsEnabled="{Binding CanOpen}" Click="Item_Open_Click" />
+                                            <MenuItem Header="打开所在位置" IsEnabled="{Binding CanLocate}" Click="Item_Locate_Click"
+                                                      ToolTip="在资源管理器中选中原项目；快捷方式定位到快捷方式本身。" />
                                             <MenuItem Header="移出收纳框" Click="Item_Remove_Click" />
                                         </ContextMenu>
                                     </Button.ContextMenu>

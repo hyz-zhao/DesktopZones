@@ -2,17 +2,66 @@ using System.Diagnostics;
 using System.Windows;
 using DesktopZones.Core.Zones;
 using DesktopZones.Desktop;
+using DesktopZones.Shell;
 
 namespace DesktopZones.App;
 
 public partial class MainWindow
 {
     private DesktopBoxService? _boxes;
+    private bool _openingItemLocation;
+    private bool BoxesRequested => _boxes?.ShowRequested == true;
 
     private DesktopBoxDefinition[] CreateBoxes() => _workspace.Zones
-        .Select(zone => (Zone: zone, Monitor: _monitors.FirstOrDefault(monitor => monitor.DeviceName == zone.MonitorId)))
-        .Where(item => item.Monitor is not null && !item.Zone.IsCollapsed)
-        .Select(item => new DesktopBoxDefinition(item.Zone, item.Monitor!, DesktopBoxContentResolver.Resolve(item.Zone, _snapshot.Icons))).ToArray();
+        .Where(zone => !zone.IsCollapsed)
+        .Select(zone => new DesktopBoxDefinition(zone, DesktopBoxContentResolver.Resolve(zone, _snapshot.Icons))).ToArray();
+
+    private void StartBoxService(DesktopBoxService service, bool showBoxes)
+    {
+        service.BoundsCommitted += Box_BoundsCommitted;
+        service.FilesDropped += Box_FilesDropped;
+        service.ItemPlacementRequested += Box_ItemPlacementRequested;
+        service.ItemInvoked += Box_ItemInvoked;
+        service.ItemLocationRequested += Box_ItemLocationRequested;
+        service.ItemRemovalRequested += Box_ItemRemovalRequested;
+        service.ManageRequested += ShowManager;
+        service.EnvironmentChanged += BoxEnvironmentChanged;
+        _boxes = service;
+        try { service.Start(CreateBoxes(), showBoxes); }
+        catch
+        {
+            _boxes = null;
+            service.Dispose();
+            throw;
+        }
+        if (showBoxes) UpdateBoxVisibilityStatus();
+    }
+
+    private void Layer_Click(object sender, RoutedEventArgs e) => Guard(ToggleBoxes);
+
+    private void ToggleBoxes()
+    {
+        if (_boxes is null) StartBoxService(new DesktopBoxService(), showBoxes: true);
+        else
+        {
+            _boxes.SetBoxesVisible(!BoxesRequested);
+            UpdateBoxVisibilityStatus();
+        }
+    }
+
+    private void UpdateBoxVisibilityStatus()
+    {
+        LayerButton.Content = BoxesRequested ? "隐藏桌面收纳框" : "显示桌面收纳框";
+        if (!BoxesRequested) SetStatus("已隐藏桌面收纳框，配置和文件均保留。");
+        else if (_boxes is { IsAttached: true }) SetStatus("桌面收纳框已显示：可拖入桌面图标、跨框移动，或在手动顺序下框内排序。");
+        else SetStatus("收纳框将在桌面环境恢复后自动显示。" + _boxes?.LastError);
+    }
+
+    private void StopLayer()
+    {
+        _boxes?.Dispose();
+        _boxes = null;
+    }
 
     private void Compact_Click(object sender, RoutedEventArgs e) => Guard(() =>
     {
@@ -24,7 +73,7 @@ public partial class MainWindow
     {
         _workspace = new DesktopZoneWorkspace(_workspace.Zones.Select(zone =>
         {
-            var monitor = _monitors.FirstOrDefault(monitor => monitor.DeviceName == zone.MonitorId);
+            var monitor = _monitors.FirstOrDefault(monitor => SameDisplay(monitor.DeviceName, zone.MonitorId));
             return monitor is null || zone.IsLocked ? zone : zone.MoveTo(DesktopBoxGeometry.Compact(zone.Bounds, monitor));
         }));
     }
@@ -33,6 +82,8 @@ public partial class MainWindow
     {
         try
         {
+            var zone = _workspace.GetZone(args.ZoneId);
+            if (!SameDisplay(zone.MonitorId, args.MonitorId)) return; // 临时框的屏幕坐标不能覆盖原显示器配置。
             CommitSavedEdit(args.ZoneId, workspace =>
             {
                 workspace.MoveZone(args.ZoneId, args.Bounds);
@@ -128,18 +179,23 @@ public partial class MainWindow
         var before = _workspace.Zones.ToArray();
         var next = new DesktopZoneWorkspace(before);
         if (!change(next)) return false;
+        CommitWorkspace(before, next, zoneId);
+        return true;
+    }
+
+    private void CommitWorkspace(DesktopZone[] before, DesktopZoneWorkspace next, string? zoneId)
+    {
         // 成功写入配置后才刷新收纳框；无变化时不写盘或创建撤销记录。
         WriteConfiguration(next);
         _workspace = next;
         _undo.Push(new UndoEntry(before, AutoSaved: true));
         _dirty = false;
         RefreshAll(zoneId);
-        return true;
     }
 
     private void EnsureSavedEditAvailable()
     {
-        if (!_ready || !IsEnabled || _desktopBusy || _exitRequested)
+        if (!_ready || _closed || !IsEnabled || _desktopBusy || _exitRequested || _layoutDialogOpen)
             throw new InvalidOperationException("请等待当前操作完成后重试。");
         if (_loadFailed)
             throw new InvalidOperationException("原配置加载失败，为保护原文件，本次不能自动保存。");
@@ -175,5 +231,31 @@ public partial class MainWindow
         {
             ReportBoxFeedback(zoneId, "打开失败", exception.Message, error: true);
         }
+    }
+
+    private async void Box_ItemLocationRequested(string zoneId, DesktopBoxEntry entry)
+    {
+        if (_closed || _openingItemLocation || entry.LocationPath is not { } path) return;
+        if (_demo || _smoke)
+        {
+            ReportBoxFeedback(zoneId, "演示定位", "演示定位：" + entry.DisplayName);
+            return;
+        }
+
+        _openingItemLocation = true;
+        try
+        {
+            await RunShellAsync(() =>
+            {
+                ShellFileLocation.Reveal(path);
+                return true;
+            });
+            if (!_closed) ReportBoxFeedback(zoneId, "已打开所在位置", "已在资源管理器中定位：" + entry.DisplayName);
+        }
+        catch (Exception exception) when (IsExpected(exception))
+        {
+            if (!_closed) ReportBoxFeedback(zoneId, "无法定位原项目", exception.Message, error: true);
+        }
+        finally { _openingItemLocation = false; }
     }
 }
